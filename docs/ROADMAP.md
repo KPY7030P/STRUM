@@ -2,7 +2,7 @@
 
 2026-11-21: план (architect), сведён с решениями владельца (`docs/DECISIONS.md`) и ревью
 `docs/reviews/plan-review.md`. Пересобран после этапа 1 и одобрения окна v4 (`docs/design/ui-mockup-v4.html`,
-`docs/design/owner-feedback-2.md`, `-3.md`); новый порядок — предложение architect, ждёт подтверждения владельца. Устройство — [ARCHITECTURE.md](ARCHITECTURE.md).
+`docs/design/owner-feedback-2.md`, `-3.md`); новый порядок подтверждён владельцем 2026-11-21. Устройство — [ARCHITECTURE.md](ARCHITECTURE.md).
 Номера этапов — имена: новый этап берёт следующий свободный номер, без букв и подномеров. Порядок работы — порядок
 строк таблицы. Версия — просто следующая версия на конец этапа (одно место: `project(... VERSION)` в
 `CMakeLists.txt`, оттуда в описание плагина).
