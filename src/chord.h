@@ -3,6 +3,7 @@
 #define STRUM_CHORD_H
 #include <stdint.h>
 #include "curve.h"
+#include "chordgen.h"
 
 typedef struct {
     int16_t  ch, key;
@@ -19,7 +20,9 @@ typedef struct {
 void chord_clear(strum_chord *c);
 void chord_press(strum_chord *c, int ch, int key, float vel);   /* повторное нажатие той же — новое */
 void chord_release(strum_chord *c, int ch, int key);
-/* Аккорд для удара: до STRUM_CHORD_NOTES последних нажатых, по высоте (снизу вверх). */
-int  chord_current(const strum_chord *c, strum_held out[STRUM_CHORD_NOTES]);
+/* Аккорд для удара, по высоте (снизу вверх): до STRUM_CHORD_NOTES последних нажатых; с генератором (g активен,
+ * chordgen.h) — его ноты. Нота генератора берёт канал, велосити и порядок клавиши, от которой построена: TYPE и
+ * SCALE — нижней нажатой; VOICED при MODE OFF — нажатой ноты того же звука (нижней из них). g = NULL — как нажато. */
+int  chord_current(const strum_chord *c, const strum_chordgen *g, strum_held out[STRUM_CHORD_NOTES]);
 
 #endif

@@ -4,7 +4,7 @@
  *     (строки файла: "tempo T", "on доля высота велосити", "off доля высота", "param доля id значение", "end доля";
  *      выход: "ON|OFF высота велосити127 сэмпл"; так check_live_recording.py --plugin сверяет такты Live)
  * Сценарии: тест 1 и 3 спецификации, блоки 1/64/256/4096, круг сохранения, состояние этапа 1 (id 2-9),
- * деактивация посреди удара, note-on с velocity 0. Выход 0 — всё прошло; -v печатает лог выходных событий с абсолютным временем. */
+ * деактивация посреди удара, note-on с velocity 0, генератор аккордов (канал клавиши). Выход 0 — всё прошло; -v печатает лог выходных событий с абсолютным временем. */
 #include <clap/clap.h>
 #include <windows.h>
 #include <math.h>
@@ -35,12 +35,13 @@ static uint32_t in_size(const clap_input_events_t *l) { (void)l; return in_n; }
 static const clap_event_header_t *in_get(const clap_input_events_t *l, uint32_t i) { (void)l; return &in_buf[i].h; }
 static const clap_input_events_t in_ev = { NULL, in_size, in_get };
 
+static int g_in_ch;   /* канал входных нот */
 static void push_note(uint16_t type, uint32_t t, int key, double vel)
 {
     clap_event_note_t *n = &in_buf[in_n++].n;
     memset(n, 0, sizeof *n);
     n->header.size = sizeof *n; n->header.time = t; n->header.type = type; n->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
-    n->note_id = -1; n->channel = 0; n->key = (int16_t)key; n->velocity = vel;
+    n->note_id = -1; n->channel = (int16_t)g_in_ch; n->key = (int16_t)key; n->velocity = vel;
 }
 static void push_param(uint32_t t, clap_id id, double v)
 {
@@ -52,7 +53,7 @@ static void push_param(uint32_t t, clap_id id, double v)
 }
 
 /* ---------- выход ---------- */
-typedef struct { long long t; int on, key; double vel; } rec;
+typedef struct { long long t; int on, key; double vel; int ch; } rec;
 static rec g_rec[16384]; static int g_nrec;
 static long long block_start; static int last_time;
 static bool out_push(const clap_output_events_t *l, const clap_event_header_t *e)
@@ -62,7 +63,7 @@ static bool out_push(const clap_output_events_t *l, const clap_event_header_t *e
         const clap_event_note_t *n = (const void *)e;
         CHECK((int)e->time >= last_time, "выход не по времени: %u после %d", e->time, last_time);
         last_time = (int)e->time;
-        if (g_nrec < 16384) g_rec[g_nrec++] = (rec){ block_start + e->time, e->type == CLAP_EVENT_NOTE_ON, n->key, n->velocity };
+        if (g_nrec < 16384) g_rec[g_nrec++] = (rec){ block_start + e->time, e->type == CLAP_EVENT_NOTE_ON, n->key, n->velocity, n->channel };
         if (g_verbose) printf("    %-3s key=%3d vel=%.3f t=%lld\n", e->type == CLAP_EVENT_NOTE_ON ? "ON" : "OFF",
                               n->key, n->velocity, block_start + e->time);
     }
@@ -194,9 +195,9 @@ int main(int argc, char **argv)
     const clap_plugin_note_ports_t *np = p->get_extension(p, CLAP_EXT_NOTE_PORTS);
     CHECK(pa && st && np, "нет params/state/note-ports");
     /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot; этап 5: 15-18 — Swing, Hum T, Hum V, Follow;
-     * этап 6: 19 — Start */
-    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 };
-    enum { NP = 11 };
+     * этап 6: 19 — Start; этап 7: 20-25 — генератор аккордов */
+    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25 };
+    enum { NP = 17 };
     CHECK(pa->count(p) == NP, "параметров %u, ждали %d", pa->count(p), NP);
     for (uint32_t i = 0; i < pa->count(p) && i < NP; ++i) {
         clap_param_info_t inf; pa->get_info(p, i, &inf);
@@ -223,6 +224,39 @@ int main(int argc, char **argv)
       }
       pa->value_to_text(p, 15, 50, txt, sizeof txt); CHECK(!strcmp(txt, "50 %"), "текст Swing 50: %s", txt);
       pa->value_to_text(p, 16, 12, txt, sizeof txt); CHECK(!strcmp(txt, "12.0 ms"), "текст Hum T 12: %s", txt); }
+    { static const double mx[6] = { 2, 10, 11, 1, 1, 1 };
+      for (int i = 0; i < 6; ++i) {
+          clap_param_info_t inf; pa->get_info(p, 11 + i, &inf);   /* после Start (индекс 10) */
+          CHECK(inf.min_value == 0 && inf.max_value == mx[i] && (inf.flags & CLAP_PARAM_IS_ENUM) && (inf.flags & CLAP_PARAM_IS_STEPPED),
+                "%s: %g..%g, флаги %x", inf.name, inf.min_value, inf.max_value, inf.flags);
+      }
+      double v;
+      pa->value_to_text(p, 21, 4, txt, sizeof txt); CHECK(!strcmp(txt, "MIN7"), "текст Chord Type 4: %s", txt);
+      pa->value_to_text(p, 25, 1, txt, sizeof txt); CHECK(!strcmp(txt, "VOICED"), "текст Voice Input 1: %s", txt);
+      CHECK(pa->text_to_value(p, 22, "F#", &v) && v == 6, "Key из текста F#"); }
+
+    /* этап 7: Chord Mode TYPE, MIN, GTR / PIANO; одна клавиша A (57) на канале 3 — удары по нотам генератора на
+     * канале 3; 1/4, 120 BPM, 4 удара */
+    printf("генератор аккордов: A MIN от одной клавиши, канал 3\n");
+    for (int v = 0; v < 2; ++v) {
+        static const int G[2][5] = { { 45, 52, 57, 60, 64 }, { 57, 60, 64, 69 } };   /* макет v4, tools/test/mockup_chords.h */
+        int ng = v ? 4 : 5;
+        sev eg[8]; int n = 0;
+        eg[n++] = (sev){ 0, 2, 20, 1 }; eg[n++] = (sev){ 0, 2, 21, 1 }; eg[n++] = (sev){ 0, 2, 24, v };
+        eg[n++] = (sev){ 0, 0, 57, 0.8 }; eg[n++] = (sev){ 2, 1, 57, 0 };
+        const clap_plugin_t *q = make();
+        g_in_ch = 3; run(q, 120, eg, n, 3, 256); g_in_ch = 0;
+        kill(q);
+        int bad = 0;
+        for (int i = 0; i < g_nrec; ++i) {
+            bool in = false;
+            for (int k = 0; k < ng; ++k) in |= g_rec[i].key == G[v][k];
+            bad += !in || g_rec[i].ch != 3;
+        }
+        CHECK(bad == 0 && ons_in(120, 0, 3) == 4 * ng, "%s: note-on %d (ждали %d), чужих нот или каналов %d",
+              v ? "PIANO" : "GTR", ons_in(120, 0, 3), 4 * ng, bad);
+        check_pairs("генератор аккордов");
+    }
 
     /* этап 5: Swing 100, Follow 100, Hum T 20, Hum V 30 событиями параметров; 6 нот разной силы, 1/8, 120 BPM —
      * блоки разных размеров дают тот же выход (humanize — от зерна ядра, не от блоков) */
@@ -467,6 +501,8 @@ int main(int argc, char **argv)
     push_param(0, 1, 6); push_param(0, 11, 50); push_param(0, 10, 0); push_param(0, 12, 0.05); push_param(0, 13, 1);
     push_param(0, 14, 5);                                  /* Slot 6 */
     push_param(0, 15, 100); push_param(0, 16, 30); push_param(0, 17, 40); push_param(0, 18, 55);
+    push_param(0, 20, 2); push_param(0, 21, 10); push_param(0, 22, 11); push_param(0, 23, 1); push_param(0, 24, 1);
+    push_param(0, 25, 1);
     push_param(0, 2, -100);                                /* id этапа 1: пропускается */
     pa->flush(p, &in_ev, &out_ev);
     clap_ostream_t os = { NULL, wr };
@@ -503,7 +539,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < 12; ++i) { uint32_t id = (uint32_t)(i + 1); memcpy(mem + 20 + i * 12, &id, 4); memcpy(mem + 24 + i * 12, &old[i], 8); }
         mlen = 20 + 12 * 12; mpos = 0;
         CHECK(st->load(q, &is), "состояние этапа 1 читается");
-        static const double want[NP] = { 5, 0, 20, 3, 0, 0, 0, 0, 0, 0 };
+        static const double want[NP] = { 5, 0, 20, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
         for (int i = 0; i < NP; ++i) {
             double v; qa->get_value(q, ids[i], &v);
             CHECK(v == want[i], "этап 1: id %u = %g, ждали %g", ids[i], v, want[i]);

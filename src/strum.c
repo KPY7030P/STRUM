@@ -69,7 +69,9 @@ static double swing_shift(const strum *s, uint64_t no, double step)
 static void start_stroke(strum *s, double beat, double grid, uint64_t no)
 {
     strum_held held[STRUM_CHORD_NOTES];
-    int n = chord_current(&s->chord, held);
+    strum_chordgen g = { (int)param(s, STRUM_I_CHORD_MODE), (int)param(s, STRUM_I_CHORD_TYPE), (int)param(s, STRUM_I_KEY),
+                         (int)param(s, STRUM_I_SCALE), (int)param(s, STRUM_I_VOICE), (int)param(s, STRUM_I_VOICE_INPUT) };
+    int n = chord_current(&s->chord, &g, held);     /* аккорд и генератор читаются на старте удара, как параметры */
     if (n == 0) { s->running = false; return; }
     const strum_step *sp = step_at(s, no);
     double step = step_now(s);
