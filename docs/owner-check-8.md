@@ -55,4 +55,6 @@ python ../../../../ableton-probe/probe.py run --config ableton-probe.json --bars
 python tools/check_live_recording.py "live/STRUM Test Project/STRUM Auto.als" --bars 117-124
 ```
 
-Итог — ниже (заполняется после прогона).
+Итог (2026-11-22, сборка 0.8.0, Live 12.3, 44100): probe 116-124, разбор 117-124 — **672 / 672 нот, худшее
+отклонение 1.0 сэмпла, всё совпало**. Все смены Slot, Division и Swing на тактовой черте пришли вовремя. Мини-хост
+(`check_live_recording.py --plugin`) на всём сценарии — тоже всё совпало: выделение раскладки шага ядро не изменило.
