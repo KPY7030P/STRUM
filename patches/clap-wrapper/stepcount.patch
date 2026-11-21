@@ -1,0 +1,13 @@
+diff --git a/src/detail/vst3/parameter.cpp b/src/detail/vst3/parameter.cpp
+index 8c4ace7..0574af4 100644
+--- a/src/detail/vst3/parameter.cpp
++++ b/src/detail/vst3/parameter.cpp
+@@ -123,7 +123,7 @@ Vst3Parameter* Vst3Parameter::create(
+   v.defaultNormalizedValue = (info->default_value - info->min_value) / param_range;
+   if ((info->flags & CLAP_PARAM_IS_STEPPED) || (info->flags & CLAP_PARAM_IS_ENUM))
+   {
+-    auto steps = param_range + 1;
++    auto steps = param_range;  // STRUM patch: VST3 stepCount = max - min
+     v.stepCount = steps;
+   }
+   else

@@ -1,80 +1,348 @@
-/* Мини-хост CLAP для проверки пробника: note-on → лог выходных событий с абсолютным временем.
- * clap_host.exe <plugin.clap> [tempo] [block] */
+/* Мини-хост CLAP: грузит настоящий STRUM.clap и проверяет слой CLAP.
+ *   clap_host.exe <STRUM.clap> [-v]
+ *   clap_host.exe <STRUM.clap> --script <файл> [блок]  — прогнать сценарий и напечатать выход
+ *     (строки файла: "tempo T", "on доля высота велосити", "off доля высота", "param доля id значение", "end доля";
+ *      выход: "ON|OFF высота велосити127 сэмпл"; так check_live_recording.py --plugin сверяет такты Live)
+ * Сценарии: тест 1 и 3 спецификации, блоки 1/64/256/4096, круг сохранения, деактивация посреди удара,
+ * note-on с velocity 0. Выход 0 — всё прошло; -v печатает лог выходных событий с абсолютным временем. */
 #include <clap/clap.h>
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static const void *h_ext(const clap_host_t *h, const char *id) { (void)h; (void)id; return NULL; }
+#define SR 48000.0
+static int g_fail, g_checks, g_verbose;
+#define CHECK(cond, ...) do { g_checks++; if (!(cond)) { g_fail++; printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* ---------- хост ---------- */
+static int g_rescans;
+static void hp_rescan(const clap_host_t *h, clap_param_rescan_flags f) { (void)h; (void)f; g_rescans++; }
+static void hp_clear(const clap_host_t *h, clap_id id, clap_param_clear_flags f) { (void)h; (void)id; (void)f; }
+static void hp_flush(const clap_host_t *h) { (void)h; }
+static const clap_host_params_t host_params = { hp_rescan, hp_clear, hp_flush };
+static const void *h_ext(const clap_host_t *h, const char *id)
+{ (void)h; return !strcmp(id, CLAP_EXT_PARAMS) ? &host_params : NULL; }
 static void h_nop(const clap_host_t *h) { (void)h; }
 static const clap_host_t host = { CLAP_VERSION_INIT, NULL, "strum-test", "", "", "0", h_ext, h_nop, h_nop, h_nop };
 
-#define MAXIN 8
-static clap_event_note_t in_buf[MAXIN]; static uint32_t in_n;
+/* ---------- входные события ---------- */
+typedef union { clap_event_header_t h; clap_event_note_t n; clap_event_param_value_t p; } any_ev;
+#define MAXIN 256
+static any_ev in_buf[MAXIN]; static uint32_t in_n;
 static uint32_t in_size(const clap_input_events_t *l) { (void)l; return in_n; }
-static const clap_event_header_t *in_get(const clap_input_events_t *l, uint32_t i) { (void)l; return &in_buf[i].header; }
+static const clap_event_header_t *in_get(const clap_input_events_t *l, uint32_t i) { (void)l; return &in_buf[i].h; }
 static const clap_input_events_t in_ev = { NULL, in_size, in_get };
 
-static long long block_start;
-static int last_time = -1;
+static void push_note(uint16_t type, uint32_t t, int key, double vel)
+{
+    clap_event_note_t *n = &in_buf[in_n++].n;
+    memset(n, 0, sizeof *n);
+    n->header.size = sizeof *n; n->header.time = t; n->header.type = type; n->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    n->note_id = -1; n->channel = 0; n->key = (int16_t)key; n->velocity = vel;
+}
+static void push_param(uint32_t t, clap_id id, double v)
+{
+    clap_event_param_value_t *p = &in_buf[in_n++].p;
+    memset(p, 0, sizeof *p);
+    p->header.size = sizeof *p; p->header.time = t; p->header.type = CLAP_EVENT_PARAM_VALUE;
+    p->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    p->param_id = id; p->note_id = -1; p->port_index = -1; p->channel = -1; p->key = -1; p->value = v;
+}
+
+/* ---------- выход ---------- */
+typedef struct { long long t; int on, key; double vel; } rec;
+static rec g_rec[16384]; static int g_nrec;
+static long long block_start; static int last_time;
 static bool out_push(const clap_output_events_t *l, const clap_event_header_t *e)
 {
     (void)l;
     if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) {
         const clap_event_note_t *n = (const void *)e;
-        printf("%-3s key=%3d vel=%.3f t=%lld%s\n", e->type == CLAP_EVENT_NOTE_ON ? "ON" : "OFF",
-               n->key, n->velocity, block_start + e->time, (int)e->time < last_time ? "  !!UNSORTED" : "");
+        CHECK((int)e->time >= last_time, "выход не по времени: %u после %d", e->time, last_time);
         last_time = (int)e->time;
+        if (g_nrec < 16384) g_rec[g_nrec++] = (rec){ block_start + e->time, e->type == CLAP_EVENT_NOTE_ON, n->key, n->velocity };
+        if (g_verbose) printf("    %-3s key=%3d vel=%.3f t=%lld\n", e->type == CLAP_EVENT_NOTE_ON ? "ON" : "OFF",
+                              n->key, n->velocity, block_start + e->time);
     }
     return true;
 }
 static const clap_output_events_t out_ev = { NULL, out_push };
 
-static void note(uint16_t type, uint32_t t, int key)
+/* ---------- плагин ---------- */
+static const clap_plugin_factory_t *g_f;
+static const clap_plugin_descriptor_t *g_d;
+static const clap_plugin_t *make(void)
 {
-    clap_event_note_t *n = &in_buf[in_n++];
-    memset(n, 0, sizeof *n);
-    n->header.size = sizeof *n; n->header.time = t; n->header.type = type;
-    n->note_id = -1; n->channel = 0; n->key = (int16_t)key; n->velocity = 0.8;
+    const clap_plugin_t *p = g_f->create_plugin(g_f, &host, g_d->id);
+    p->init(p); p->activate(p, SR, 1, 4096); p->start_processing(p);
+    return p;
+}
+static void kill(const clap_plugin_t *p) { p->stop_processing(p); p->deactivate(p); p->destroy(p); }
+
+/* Сценарий: события (доля, тип, высота/id, значение); hook — что сделать перед блоком с этим сэмплом. */
+typedef struct { double beat; int kind; int key; double v; } sev;   /* kind: 0 on, 1 off, 2 param, 3 deactivate+activate,
+                                                                       4 стоп транспорта, 5 транспорта нет (NULL) */
+static long long b2s(double tempo, double b) { return (long long)floor(b * SR * 60.0 / tempo + 0.5); }
+
+static void run(const clap_plugin_t *p, double tempo, const sev *ev, int nev, double beats, uint32_t bs)
+{
+    static float l[4096], r[4096]; float *ch[2] = { l, r };
+    clap_audio_buffer_t ob = { ch, NULL, 2, 0, 0 };
+    clap_event_transport_t tr; memset(&tr, 0, sizeof tr);
+    tr.header.size = sizeof tr; tr.header.type = CLAP_EVENT_TRANSPORT;
+    tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE; tr.tempo = tempo;
+    clap_process_t pr; memset(&pr, 0, sizeof pr);
+    pr.transport = &tr; pr.audio_outputs = &ob; pr.audio_outputs_count = 1;
+    pr.in_events = &in_ev; pr.out_events = &out_ev; pr.steady_time = -1;
+    g_nrec = 0;
+    long long total = b2s(tempo, beats);
+    int ei = 0;
+    for (long long at = 0; at < total; at += bs) {
+        in_n = 0; last_time = -1; block_start = at;
+        while (ei < nev && b2s(tempo, ev[ei].beat) < at + bs) {
+            long long t = b2s(tempo, ev[ei].beat);
+            if (ev[ei].kind == 0) push_note(CLAP_EVENT_NOTE_ON, (uint32_t)(t - at), ev[ei].key, ev[ei].v);
+            else if (ev[ei].kind == 1) push_note(CLAP_EVENT_NOTE_OFF, (uint32_t)(t - at), ev[ei].key, 0);
+            else if (ev[ei].kind == 2) push_param((uint32_t)(t - at), (clap_id)ev[ei].key, ev[ei].v);
+            else if (ev[ei].kind == 3) { p->stop_processing(p); p->deactivate(p); p->activate(p, SR, 1, 4096); p->start_processing(p); }
+            else if (ev[ei].kind == 4) tr.flags &= ~(uint32_t)(CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE);
+            else pr.transport = NULL;
+            ei++;
+        }
+        pr.frames_count = bs;
+        tr.song_pos_beats = (clap_beattime)llround(at * tempo / 60.0 / SR * CLAP_BEATTIME_FACTOR);
+        p->process(p, &pr);
+    }
+}
+
+static void check_pairs(const char *what)
+{
+    int s[128] = { 0 }; long long at[128]; int bad = 0;
+    for (int i = 0; i < g_nrec; ++i) {
+        rec *e = &g_rec[i];
+        if (e->on) { if (s[e->key]) bad++; s[e->key] = 1; at[e->key] = e->t; }
+        else { if (!s[e->key] || at[e->key] == e->t) bad++; s[e->key] = 0; }
+    }
+    for (int k = 0; k < 128; ++k) if (s[k]) bad++;
+    CHECK(bad == 0, "%s: у каждой note-on свой note-off (ошибок %d)", what, bad);
+}
+static int ons_in(double tempo, double a, double b)
+{
+    int c = 0;
+    for (int i = 0; i < g_nrec; ++i) if (g_rec[i].on && g_rec[i].t >= b2s(tempo, a) && g_rec[i].t < b2s(tempo, b)) c++;
+    return c;
+}
+
+/* поток состояния в памяти */
+static uint8_t mem[4096]; static size_t mlen, mpos;
+static int64_t wr(const clap_ostream_t *s, const void *b, uint64_t n)
+{ (void)s; if (n > sizeof mem - mlen) n = sizeof mem - mlen; memcpy(mem + mlen, b, n); mlen += n; return (int64_t)n; }
+static int64_t rd(const clap_istream_t *s, void *b, uint64_t n)
+{ (void)s; if (n > mlen - mpos) n = mlen - mpos; memcpy(b, mem + mpos, n); mpos += n; return (int64_t)n; }
+
+static const int CH5[] = { 48, 52, 55, 60, 64 };
+static int chord(sev *e, int n, double on, double off, double vel)
+{
+    for (int i = 0; i < 5; ++i) e[n++] = (sev){ on, 0, CH5[i], vel };
+    for (int i = 0; i < 5; ++i) e[n++] = (sev){ off, 1, CH5[i], 0 };
+    return n;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc < 2) return 2;
-    double tempo = argc > 2 ? atof(argv[2]) : 120.0;
-    uint32_t bs = argc > 3 ? (uint32_t)atoi(argv[3]) : 256;
+    if (argc < 2) { printf("usage: clap_host <STRUM.clap> [-v]\n"); return 2; }
+    g_verbose = argc > 2 && !strcmp(argv[2], "-v");
     HMODULE m = LoadLibraryA(argv[1]);
     if (!m) { printf("load failed\n"); return 1; }
     const clap_plugin_entry_t *e = (const void *)GetProcAddress(m, "clap_entry");
     e->init(argv[1]);
-    const clap_plugin_factory_t *f = e->get_factory(CLAP_PLUGIN_FACTORY_ID);
-    const clap_plugin_descriptor_t *d = f->get_plugin_descriptor(f, 0);
-    printf("plugin: %s (%s)\n", d->name, d->id);
-    const clap_plugin_t *p = f->create_plugin(f, &host, d->id);
-    p->init(p); p->activate(p, 48000, 1, 4096); p->start_processing(p);
-
-    float l[4096], r[4096]; float *ch[2] = { l, r };
-    clap_audio_buffer_t ob = { ch, NULL, 2, 0, 0 };
-    clap_event_transport_t tr; memset(&tr, 0, sizeof tr);
-    tr.header.size = sizeof tr; tr.header.type = CLAP_EVENT_TRANSPORT;
-    tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_IS_PLAYING; tr.tempo = tempo;
-    clap_process_t pr = { 0 };
-    pr.frames_count = bs; pr.transport = &tr; pr.audio_outputs = &ob; pr.audio_outputs_count = 1;
-    pr.in_events = &in_ev; pr.out_events = &out_ev; pr.steady_time = -1;
-
-    /* сценарий: note-on 60 в блоке 0 на смещении 10, note-off через ~0.1 с;
-       note-on 64 на блоке 100; стоп транспорта на блоке 102 (эхо 64 должно отмениться) */
-    for (int b = 0; b < 200; ++b) {
-        in_n = 0; last_time = -1; block_start = (long long)b * bs;
-        if (b == 0)  note(CLAP_EVENT_NOTE_ON, 10, 60);
-        if (b == 20) note(CLAP_EVENT_NOTE_OFF, 0, 60);
-        if (b == 100) note(CLAP_EVENT_NOTE_ON, 5, 64);
-        if (b == 102) { tr.flags &= ~CLAP_TRANSPORT_IS_PLAYING; printf("-- transport stop at %lld\n", block_start); }
-        p->process(p, &pr);
+    g_f = e->get_factory(CLAP_PLUGIN_FACTORY_ID);
+    g_d = g_f->get_plugin_descriptor(g_f, 0);
+    if (argc > 3 && !strcmp(argv[2], "--script")) {
+        FILE *fp = fopen(argv[3], "r");
+        if (!fp) { printf("нет файла %s\n", argv[3]); return 2; }
+        static sev se[65536]; int ns = 0; double tempo = 120, endb = 0, a, b, c; char w[16], line[256];
+        while (fgets(line, sizeof line, fp) && ns < 65536) {
+            if (sscanf(line, "tempo %lf", &a) == 1) tempo = a;
+            else if (sscanf(line, "end %lf", &a) == 1) endb = a;
+            else if (sscanf(line, "%15s %lf %lf %lf", w, &a, &b, &c) >= 3) {
+                int kind = !strcmp(w, "on") ? 0 : !strcmp(w, "off") ? 1 : 2;
+                se[ns++] = (sev){ a, kind, (int)b, kind == 0 ? c / 127.0 : c };
+            }
+        }
+        fclose(fp);
+        uint32_t bsz = argc > 4 ? (uint32_t)atoi(argv[4]) : 256;
+        const clap_plugin_t *q = make();
+        run(q, tempo, se, ns, endb, bsz);
+        kill(q);
+        for (int i = 0; i < g_nrec; ++i)
+            printf("%s %d %d %lld\n", g_rec[i].on ? "ON" : "OFF", g_rec[i].key, (int)floor(g_rec[i].vel * 127 + 0.5), g_rec[i].t);
+        e->deinit();
+        return g_fail ? 1 : 0;
     }
-    p->stop_processing(p); p->deactivate(p); p->destroy(p); e->deinit();
-    printf("expect: echo 72 ON at %lld, OFF at %lld\n", 10 + (long long)(0.5 * 60 / tempo * 48000 + 0.5),
-           10 + (long long)(0.5 * 60 / tempo * 48000 + 0.5) + (long long)(0.25 * 60 / tempo * 48000 + 0.5));
-    return 0;
+    printf("plugin: %s (%s) %s\n", g_d->name, g_d->id, g_d->version);
+
+    /* параметры */
+    const clap_plugin_t *p = make();
+    const clap_plugin_params_t *pa = p->get_extension(p, CLAP_EXT_PARAMS);
+    const clap_plugin_state_t *st = p->get_extension(p, CLAP_EXT_STATE);
+    const clap_plugin_note_ports_t *np = p->get_extension(p, CLAP_EXT_NOTE_PORTS);
+    CHECK(pa && st && np, "нет params/state/note-ports");
+    CHECK(pa->count(p) == 12, "параметров %u, ждали 12", pa->count(p));
+    for (uint32_t i = 0; i < pa->count(p); ++i) {
+        clap_param_info_t inf; pa->get_info(p, i, &inf);
+        CHECK(inf.id == i + 1 && (inf.flags & CLAP_PARAM_IS_AUTOMATABLE), "параметр %u: id %u, флаги %x", i, inf.id, inf.flags);
+        double v; pa->get_value(p, inf.id, &v);
+        CHECK(v == inf.default_value, "%s: значение %g, дефолт %g", inf.name, v, inf.default_value);
+        if (g_verbose) printf("  %2u %-15s %g..%g def %g flags %x\n", inf.id, inf.name, inf.min_value, inf.max_value, inf.default_value, inf.flags);
+    }
+    clap_note_port_info_t ni; np->get(p, 0, true, &ni);
+    CHECK(ni.supported_dialects == (CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI), "CLAP-сборка: на входе CLAP и MIDI");
+    char txt[64]; pa->value_to_text(p, 1, 2, txt, sizeof txt);
+    CHECK(!strcmp(txt, "1/4"), "текст Division по умолчанию: %s", txt);
+
+    /* тест 1: 5 нот на такт, 1/2, 70 BPM — блоки разных размеров */
+    printf("тест 1 спецификации, блоки 1/64/256/4096\n");
+    sev ev[64]; int n = 0;
+    ev[n++] = (sev){ 0, 2, 1, 1 };                       /* Division = 1/2 событием параметра */
+    n = chord(ev, n, 0, 4, 0.8);
+    static rec ref[16384]; int nref = 0;
+    static const uint32_t sizes[] = { 1, 64, 256, 4096 };
+    for (int v = 0; v < 4; ++v) {
+        const clap_plugin_t *q = make();
+        run(q, 70, ev, n, 12, sizes[v]);
+        kill(q);
+        char what[32]; snprintf(what, sizeof what, "тест 1 блок %u", sizes[v]);
+        for (int k = 0; k < 4; ++k) CHECK(ons_in(70, k, k + 1) == 5, "%s: на доле %d note-on %d, ждали 5", what, k, ons_in(70, k, k + 1));
+        CHECK(ons_in(70, 4, 12) == 0, "%s: повтор на 4-й доле", what);
+        long long d0 = 0; for (int i = 0; i < g_nrec; ++i) if (g_rec[i].on && g_rec[i].key == 48) { d0 = g_rec[i].t; break; }
+        CHECK(d0 == 0, "%s: первый удар не на сэмпле 0: %lld", what, d0);
+        check_pairs(what);
+        if (v == 0) { nref = g_nrec; memcpy(ref, g_rec, sizeof(rec) * g_nrec); continue; }
+        bool same = nref == g_nrec; long long worst = 0;
+        for (int i = 0; same && i < g_nrec; ++i) {
+            if (ref[i].on != g_rec[i].on || ref[i].key != g_rec[i].key) same = false;
+            if (llabs(ref[i].t - g_rec[i].t) > worst) worst = llabs(ref[i].t - g_rec[i].t);
+        }
+        CHECK(same && worst <= 1, "%s: против блока 1: порядок %s, худшее %lld сэмпла", what, same ? "тот же" : "ДРУГОЙ", worst);
+    }
+
+    /* тест 3: нота короче полупериода, Release Stops вкл и выкл */
+    for (int rs = 1; rs >= 0; --rs) {
+        printf("тест 3 спецификации, Release Stops %s\n", rs ? "вкл" : "выкл");
+        n = 0;
+        ev[n++] = (sev){ 0, 2, 1, 1 }; ev[n++] = (sev){ 0, 2, 10, rs };
+        n = chord(ev, n, 0, 0.25, 0.8);
+        const clap_plugin_t *q = make();
+        run(q, 70, ev, n, 8, 256);
+        kill(q);
+        CHECK(ons_in(70, 0, 8) == (rs ? 4 : 5), "тест 3: note-on %d, ждали %d", ons_in(70, 0, 8), rs ? 4 : 5);
+        CHECK(ons_in(70, 0.9, 8) == 0, "тест 3: удар вверх прозвучал");
+        check_pairs("тест 3");
+    }
+
+    /* деактивация посреди удара (Gate 4: всё ещё звучит) */
+    printf("деактивация посреди удара\n");
+    n = 0;
+    ev[n++] = (sev){ 0, 2, 1, 1 }; ev[n++] = (sev){ 0, 2, 12, 4 };
+    n = chord(ev, n, 0, 4, 0.8);
+    ev[n++] = (sev){ 0.2, 3, 0, 0 };
+    /* события должны идти по времени: деактивация — между нажатием и отпусканием */
+    sev ev2[64]; int n2 = 0;
+    for (int i = 0; i < n; ++i) if (ev[i].beat <= 0.2 && ev[i].kind != 3) ev2[n2++] = ev[i];
+    ev2[n2++] = (sev){ 0.2, 3, 0, 0 };
+    for (int i = 0; i < n; ++i) if (ev[i].beat > 0.2) ev2[n2++] = ev[i];
+    {
+        const clap_plugin_t *q = make();
+        run(q, 70, ev2, n2, 8, 256);
+        kill(q);
+        long long bt = b2s(70, 0.2) / 256 * 256;
+        int offs = 0, later_on = 0;
+        for (int i = 0; i < g_nrec; ++i) {
+            if (g_rec[i].t == bt && !g_rec[i].on) offs++;
+            if (g_rec[i].t >= bt && g_rec[i].on) later_on++;
+        }
+        CHECK(offs == 4 && later_on == 0, "деактивация: note-off на сэмпле 0 после неё %d (ждали 4), note-on после %d", offs, later_on);
+        check_pairs("деактивация");
+    }
+
+    /* стоп транспорта посреди удара: note-off всему звучащему на сэмпле 0, дальше тихо */
+    printf("стоп транспорта посреди удара\n");
+    n = 0;
+    ev[n++] = (sev){ 0, 2, 1, 1 }; ev[n++] = (sev){ 0, 2, 12, 4 };
+    for (int i = 0; i < 5; ++i) ev[n++] = (sev){ 0, 0, CH5[i], 0.8 };
+    ev[n++] = (sev){ 0.2, 4, 0, 0 };
+    for (int i = 0; i < 5; ++i) ev[n++] = (sev){ 4, 1, CH5[i], 0 };
+    {
+        const clap_plugin_t *q = make();
+        run(q, 70, ev, n, 8, 256);
+        kill(q);
+        long long bt = b2s(70, 0.2) / 256 * 256;
+        int offs = 0, later_on = 0;
+        for (int i = 0; i < g_nrec; ++i) {
+            if (g_rec[i].t == bt && !g_rec[i].on) offs++;
+            if (g_rec[i].t >= bt && g_rec[i].on) later_on++;
+        }
+        CHECK(offs == 4 && later_on == 0, "стоп: note-off на сэмпле 0 блока стопа %d (ждали 4), note-on после %d", offs, later_on);
+        check_pairs("стоп транспорта");
+    }
+
+    /* без транспорта (transport == NULL): темп по умолчанию 120, удары по сетке 1/4 */
+    printf("без транспорта\n");
+    n = 0;
+    ev[n++] = (sev){ 0, 5, 0, 0 };
+    n = chord(ev, n, 0, 2, 0.8);
+    {
+        const clap_plugin_t *q = make();
+        run(q, 120, ev, n, 4, 256);
+        kill(q);
+        for (int k = 0; k < 4; ++k) {
+            int found = 0;
+            for (int i = 0; i < g_nrec; ++i)
+                if (g_rec[i].on && llabs(g_rec[i].t - k * 12000LL) <= 1) found++;
+            CHECK(found == 1, "без транспорта: удар %d не на сэмпле %d (нашлось %d)", k, k * 12000, found);
+        }
+        CHECK(ons_in(120, 0, 4) == 20, "без транспорта: note-on %d, ждали 20", ons_in(120, 0, 4));
+        check_pairs("без транспорта");
+    }
+
+    /* note-on с velocity 0 в CLAP-диалекте — нажатие */
+    printf("note-on с velocity 0\n");
+    n = chord(ev, 0, 0, 1, 0.0);
+    {
+        const clap_plugin_t *q = make();
+        run(q, 120, ev, n, 4, 256);
+        kill(q);
+        CHECK(ons_in(120, 0, 1) == 10, "velocity 0: note-on %d, ждали 10 (вниз и вверх)", ons_in(120, 0, 1));
+        check_pairs("velocity 0");
+    }
+
+    /* круг сохранения: крайние значения через flush, save, новый экземпляр, load */
+    printf("сохранение и загрузка\n");
+    in_n = 0;
+    push_param(0, 1, 6); push_param(0, 4, 127); push_param(0, 10, 0); push_param(0, 12, 0.05); push_param(0, 2, -100);
+    pa->flush(p, &in_ev, &out_ev);
+    clap_ostream_t os = { NULL, wr };
+    CHECK(st->save(p, &os) && mlen > 0, "save");
+    const clap_plugin_t *q = make();
+    clap_istream_t is = { NULL, rd };
+    g_rescans = 0; mpos = 0;
+    CHECK(st->load(q, &is), "load");
+    CHECK(g_rescans == 1, "после load нет rescan");
+    const clap_plugin_params_t *qa = q->get_extension(q, CLAP_EXT_PARAMS);
+    for (uint32_t id = 1; id <= 12; ++id) {
+        double a, b; pa->get_value(p, id, &a); qa->get_value(q, id, &b);
+        CHECK(a == b, "id %u: сохранено %g, прочитано %g", id, a, b);
+    }
+    double dv; qa->get_value(q, 1, &dv); qa->value_to_text(q, 1, dv, txt, sizeof txt);
+    CHECK(!strcmp(txt, "1/8T"), "Division после загрузки: %s", txt);
+    clap_istream_t empty = { NULL, rd }; mpos = mlen;
+    CHECK(st->load(q, &empty), "пустое состояние принимается");
+    kill(q); kill(p);
+
+    e->deinit();
+    printf("\nclap_host: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
+    return g_fail ? 1 : 0;
 }

@@ -1,7 +1,7 @@
 """Единственный тестовый проект Live для проверки STRUM.
 
     python tools/make_live_test.py                       # (пере)создать проект
-    python tools/make_live_test.py --template-from X.als # один раз: взять шаблон VST3-устройства из набора X
+    python tools/make_live_test.py --template-from X.als # взять шаблон устройства из набора X (см. ниже)
 
 Пишет live/STRUM Test Project/STRUM Test.als и «КАК ПОЛЬЗОВАТЬСЯ.txt». Проект ОДИН: новые сценарии
 проверки добавляются сюда (раздел СЦЕНАРИИ + строки в GUIDE_RU), файл перезаписывается.
@@ -10,22 +10,48 @@
 Откуда что берётся:
   * основа набора, MIDI-дорожка и Drift — демо-проект Live 12 Suite (только чтение);
   * VST3-устройство — live/templates/vst3_plugin_device.xml (вынут из набора с плагином на clap-wrapper,
-    параметры и состояние вычищены); Uid считается из CLAP id так же, как это делает clap-wrapper.
+    параметры и состояние вычищены); Uid считается из CLAP id так же, как это делает clap-wrapper;
+  * слоты параметров STRUM (ParameterList) — по образцу слота, который сохранил сам Live 12.3; если Live
+    сгенерированные ленты не примет, владелец ставит STRUM в проект, рисует руками одну ленту, сохраняет, и
+    --template-from <его .als> кладёт устройство STRUM со списком параметров в live/templates/strum_device.xml —
+    тогда слоты берутся оттуда;
+  * клипы и ленты автоматизации — tools/live_scenario.py (его же читает check_live_recording.py).
 """
 import copy, gzip, os, re, struct, sys, uuid
 import xml.etree.ElementTree as ET
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import live_scenario as S
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEMO = (r'C:\ProgramData\Ableton\.Live 12 Suite_updated\Resources\Core Library\Lessons\Demo Songs'
         r'\Chuck Sutton - Patience (Live 12 Suite Demo).als')
 TEMPLATE = os.path.join(REPO, 'live', 'templates', 'vst3_plugin_device.xml')
+STRUM_TEMPLATE = os.path.join(REPO, 'live', 'templates', 'strum_device.xml')
 OUT_DIR = os.path.join(REPO, 'live', 'STRUM Test Project')
 OUT = os.path.join(OUT_DIR, 'STRUM Test.als')
 
-# Плагин, который проверяем (сейчас пробник; потом сюда встанет сам STRUM)
-PLUGIN_NAME = 'STRUM Probe'
-PLUGIN_CLAP_ID = 'com.trojan247.strum.probe'
+# Плагин, который проверяем
+PLUGIN_NAME = 'STRUM'
+PLUGIN_CLAP_ID = 'com.trojan247.strum'
 PLUGIN_AUDIO_OUTS = 1
+
+# Слот параметра VST3 в ParameterList устройства — так его пишет Live 12.3 (снято с сохранённого набора)
+PARAM_SLOT = '''<PluginFloatParameter Id="0">
+  <ParameterName Value="" />
+  <ParameterId Value="-1" />
+  <ParameterIdFlankBool Value="false" />
+  <VisualIndex Value="1073741823" />
+  <ParameterValue>
+    <LomId Value="0" />
+    <Manual Value="0" />
+    <MidiControllerRange><Min Value="0" /><Max Value="1" /></MidiControllerRange>
+    <AutomationTarget Id="0"><LockEnvelope Value="0" /></AutomationTarget>
+    <ModulationTarget Id="0"><LockEnvelope Value="0" /></ModulationTarget>
+  </ParameterValue>
+  <LastUserRange><First Value="Invalid" /><Last Value="Invalid" /></LastUserRange>
+  <LastInternalRange><First Value="0" /><Last Value="1" /></LastInternalRange>
+</PluginFloatParameter>'''
 
 BAR = 4.0  # долей в такте 4/4
 
@@ -53,8 +79,30 @@ def extract_template(src):
     print('template:', TEMPLATE)
 
 
+def strum_uid():
+    return [str(v) for v in vst3_uid_fields(PLUGIN_CLAP_ID)]
+
+
+def extract_strum_device(src):
+    """Устройство STRUM из набора владельца: со списком параметров, без лент и состояния."""
+    root = ET.fromstring(gzip.open(src).read())
+    for pd in root.iter('PluginDevice'):
+        uid = pd.find('PluginDesc/Vst3PluginInfo/Uid')
+        if uid is not None and [uid.find(f'Fields.{i}').get('Value') for i in range(4)] == strum_uid():
+            preset = pd.find('PluginDesc/Vst3PluginInfo/Preset/Vst3Preset')
+            preset.find('ProcessorState').text = None
+            preset.find('ControllerState').text = None
+            os.makedirs(os.path.dirname(STRUM_TEMPLATE), exist_ok=True)
+            ET.ElementTree(pd).write(STRUM_TEMPLATE, encoding='UTF-8', xml_declaration=True)
+            n = len([p for p in pd.find('ParameterList') if p.find('ParameterId').get('Value') != '-1'])
+            print('template:', STRUM_TEMPLATE, f'(назначенных слотов параметров: {n})')
+            return True
+    return False
+
+
 if len(sys.argv) == 3 and sys.argv[1] == '--template-from':
-    extract_template(sys.argv[2])
+    if not extract_strum_device(sys.argv[2]):
+        extract_template(sys.argv[2])
     sys.exit(0)
 
 root = ET.fromstring(gzip.open(DEMO).read())
@@ -175,7 +223,7 @@ plug_t = copy.deepcopy(drift_src); plug_t.set('Id', str(tid)); tid += 1
 clear(plug_t)
 devs = plug_t.find('DeviceChain/DeviceChain/Devices')
 for d in list(devs): devs.remove(d)
-plugin = ET.parse(TEMPLATE).getroot()
+plugin = ET.parse(STRUM_TEMPLATE if os.path.exists(STRUM_TEMPLATE) else TEMPLATE).getroot()
 plugin.set('Id', '0')
 info = plugin.find('PluginDesc/Vst3PluginInfo')
 info.find('Name').set('Value', PLUGIN_NAME)
@@ -185,6 +233,18 @@ for uid in (info.find('Uid'), info.find('Preset/Vst3Preset/Uid')):
     for i, v in enumerate(vst3_uid_fields(PLUGIN_CLAP_ID)):
         uid.find(f'Fields.{i}').set('Value', str(v))
 plugin.find('UserName').set('Value', '')
+# Слоты параметров STRUM: ParameterId = id CLAP (wrapper: VST3 id = CLAP id), Manual = значение по умолчанию 0..1
+plist = plugin.find('ParameterList')
+if not os.path.exists(STRUM_TEMPLATE):
+    for c in list(plist): plist.remove(c)
+    for i, (pid, (name, lo, hi, d, _)) in enumerate(S.PARAMS.items()):
+        slot = ET.fromstring(PARAM_SLOT)
+        slot.set('Id', str(i))
+        slot.find('ParameterName').set('Value', name)
+        slot.find('ParameterId').set('Value', str(pid))
+        slot.find('VisualIndex').set('Value', str(i))
+        slot.find('ParameterValue/Manual').set('Value', repr(S.normalized(pid, d)))
+        plist.append(slot)
 for e in plugin.iter('BrowserContentPath'):   # откуда устройство перетащили в браузере (чужой плагин)
     e.set('Value', '')
 for sc in plugin.iter('SideChain'):
@@ -223,27 +283,25 @@ rec_t.find('Color').set('Value', '2')
 set_routing(rec_t, 'MidiInputRouting', PLUG_OUT, PLUGIN_NAME, PLUGIN_NAME)
 set_arm_monitor(rec_t, True, 1)
 
-# ---------- СЦЕНАРИИ (таймлайн, такты от 1) ----------
-def bar(n): return (n - 1) * BAR
+# ---------- СЦЕНАРИИ (tools/live_scenario.py) ----------
+CLIP_COLOR = 13
+for start_bar, length, name, notes in S.CLIPS:
+    add_clip(plug_t, name, float(S.bar(start_bar)), float(length),
+             [(k, float(st), float(d), v) for k, st, d, v in notes], CLIP_COLOR)
 
-C = 13
-add_clip(plug_t, '1 одиночные ноты (эхо +12 через 1/8)', bar(1), 2 * BAR,
-         [(60, 0, 0.5, 100), (62, 1, 0.5, 100), (64, 2, 0.5, 100), (65, 3, 0.5, 100), (60, 4, 2, 100)], C)
-add_clip(plug_t, '2 аккорд 5 нот на такт (тест 1 спецификации)', bar(3), 2 * BAR,
-         [(p, 0, 4, 100) for p in (48, 52, 55, 60, 64)], C)
-add_clip(plug_t, '3 шестнадцатые (эхо на границах блоков)', bar(5), 2 * BAR,
-         [(60 + (i % 8), i * 0.25, 0.2, 90) for i in range(32)], C)
-add_clip(plug_t, '4 те же ноты на 60 BPM (эхо вдвое позже)', bar(7), 2 * BAR,
-         [(60, 0, 0.5, 100), (62, 1, 0.5, 100), (64, 2, 0.5, 100), (65, 3, 0.5, 100), (60, 4, 2, 100)], C)
-add_clip(plug_t, '5 нота, обрыв стопом (жать Stop на 10.1)', bar(9), BAR,
-         [(60, 3.75, 0.25, 100)], C)
+# Ленты STRUM: по AutomationTarget слота с нужным ParameterId; значения 0..1
+targets = {int(p.find('ParameterId').get('Value')): p.find('ParameterValue/AutomationTarget').get('Id')
+           for p in plugin.find('ParameterList')}
+for pid, pts in S.LANES.items():
+    initial = S.PARAMS[pid][3]
+    if pts and pts[0][0] == 0:                 # ступенька на самом такте 1 — это начальное значение
+        initial, pts = pts[0][1], pts[1:]
+    automate_steps(plug_t, targets[pid], S.normalized(pid, initial), [(float(t), S.normalized(pid, v)) for t, v in pts])
 
-# Темп: 120, с такта 7 — 60, с такта 9 — снова 120
+# Темп постоянный: 70 BPM на тактах 1-24 (тест 1 спецификации)
 main = ls.find('MainTrack')
 for c in list(main.find('AutomationEnvelopes/Envelopes')): main.find('AutomationEnvelopes/Envelopes').remove(c)
-tempo = main.find('DeviceChain/Mixer/Tempo')
-tempo.find('Manual').set('Value', '120')
-automate_steps(main, tempo.find('AutomationTarget').get('Id'), 120, [(bar(7), 60), (bar(9), 120)])
+main.find('DeviceChain/Mixer/Tempo/Manual').set('Value', str(S.TEMPO))
 
 # Локаторы и сцены демо не нужны
 for c in list(ls.find('Locators/Locators')): ls.find('Locators/Locators').remove(c)
@@ -272,17 +330,26 @@ GUIDE_RU = f'''Единственный тестовый проект для п�
 
 Если в MIDI From не стоит {PLUGIN_NAME}: выбрать вручную (оба поля «{PLUGIN_NAME}»), сохранить, сказать Claude.
 
-Таймлайн (Arrangement, Tab), Play с 1-го такта:
-  такты 1-2  одиночные ноты: каждая звучит + эхо на октаву выше через 1/8, длиной 1/16.
-  такты 3-4  аккорд из 5 нот на такт: все 5 нот + 5 эхо через 1/8 одновременно.
-  такты 5-6  шестнадцатые: эхо ровно через 2 шестнадцатых, без пропусков и дрожания.
-  такты 7-8  темп 60: те же ноты, эхо через 1/8 (по времени вдвое позже, чем в тактах 1-2).
-  такт 9     одна нота на 4-й доле; нажать Stop сразу после неё: эхо не должно прозвучать
-             и ничего не должно зависнуть.
-Зависшие ноты: удалить плагин с дорожки во время звучания — Drift должен замолчать.
-Объективная проверка (главная): в Arrangement встать на такт 1, нажать запись (F9), доиграть до такта 9,
-Stop, сохранить (Ctrl+S) и сказать Claude — он прочитает записанные ноты из файла и сверит эхо и тайминг.
+Панель устройства STRUM (стрелка в заголовке устройства) сразу показывает 12 параметров, без Configure.
+Ленты автоматизации STRUM на дорожке 1: Strum Division, Release Stops, Gate, Strum Curve Dn.
+
+Таймлайн (Arrangement, Tab), темп 70, Play с 1-го такта (этап 1, такты 1-24):
+  такты 1-2    аккорд из 5 нот на такт, 1/2: вниз 1.1, вверх 1.2, вниз 1.3, вверх 1.4; на 2.1 повтора нет
+  такты 3-4    5 нот -> 1 нота -> 5 нот легато, 1/4: каждый удар — ровно свои ноты, без задержки
+  такт 5       аккорд длиной 1/16, Release Stops вкл: только первые струны, удара вверх нет
+  такт 6       тот же аккорд, Release Stops выкл: удар вниз целиком, удара вверх нет
+  такты 7-13   по аккорду на такт: Division 1/1, 1/2, 1/4, 1/8, 1/16, 1/4T, 1/8T
+  такт 14      пауза: тишина, ничего не висит
+  такты 15-16  3 ноты, 1/8, Gate 4: длинные ноты, каждый повтор обрывает прошлую ноту той же высоты
+  такты 17-18  смены аккорда C-F-G-C каждые полтакта, 1/8: ровный бой, без двойных и неполных ударов
+  такты 19-20  3 ноты, верхняя отпущена на 19.3, 1/4: дальше бой без верхней ноты
+  такты 21-22  5 нот, 1/2, Curve Dn ступенями -100, 0, 50, 100 по полтакта: меняется разнос струн удара вниз
+  такты 23-24  5 нот, 1/4 -> 1/8 на 23.3: с 23.3 удары вдвое чаще
+Объективная проверка (главная): встать на такт 1, нажать запись (F9), доиграть до такта 27, Stop,
+сохранить (Ctrl+S) и сказать Claude — он сверит записанные ноты со своей копией формул
+(python tools/check_live_recording.py).
+Чек-лист этапа: docs/owner-check-1.md.
 '''
-with open(os.path.join(OUT_DIR, 'КАК ПОЛЬЗОВАТЬСЯ.txt'), 'w', encoding='utf-8') as f:
+with open(os.path.join(OUT_DIR, 'КАК ПОЛЬЗОВАТЬСЯ.txt'), 'w', encoding='utf-8', newline=chr(10)) as f:
     f.write(GUIDE_RU)
 print('written:', OUT)
