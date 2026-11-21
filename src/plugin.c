@@ -382,8 +382,8 @@ static bool st_load(const clap_plugin_t *pl, const clap_istream_t *is)
     if (len == 0) return true;                 /* пустое состояние: остаются текущие значения */
     strum_params v;
     if (!strum_state_load(&v, &p->bank, p->state_buf, len)) return false;
+    strum_bank3_publish(&p->bank3, &p->bank);         /* банк раньше Slot: новый слот не играет старый банк */
     for (int i = 0; i < STRUM_NPARAMS; ++i) pv_set(p, i, v.v[i]);
-    strum_bank3_publish(&p->bank3, &p->bank);
     if (p->host_params) p->host_params->rescan(p->host, CLAP_PARAM_RESCAN_VALUES);
     return true;
 }
