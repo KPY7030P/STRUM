@@ -1,0 +1,817 @@
+/* gui_test: окно STRUM без хоста (docs/design/gui-tech.md, 8.1).
+ *   gui_test.exe <STRUM.clap> [папка для кадров]
+ * Грузит настоящий STRUM.clap, открывает окно в своём невидимом окне-родителе, жмёт мышью сообщениями Windows,
+ * кадр берёт через WM_PRINTCLIENT и пишет BMP. Банк и вид читает из state.save (тот же формат, src/state.c).
+ * Выход 0 — всё прошло. */
+#include <clap/clap.h>
+#include <windows.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../../src/state.h"
+#include "../../src/strum.h"
+
+static int g_fail, g_checks;
+#define CHECK(cond, ...) do { g_checks++; if (!(cond)) { g_fail++; printf("  FAIL %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+#define W 480
+#define H 240
+
+/* ---------- хост ---------- */
+static int g_flush_req, g_dirty, g_resize_req;
+static void hp_rescan(const clap_host_t *h, clap_param_rescan_flags f) { (void)h; (void)f; }
+static void hp_clear(const clap_host_t *h, clap_id id, clap_param_clear_flags f) { (void)h; (void)id; (void)f; }
+static void hp_flush(const clap_host_t *h) { (void)h; g_flush_req++; }
+static const clap_host_params_t host_params = { hp_rescan, hp_clear, hp_flush };
+static void hs_dirty(const clap_host_t *h) { (void)h; g_dirty++; }
+static const clap_host_state_t host_state = { hs_dirty };
+static void hg_hints(const clap_host_t *h) { (void)h; }
+static bool hg_resize(const clap_host_t *h, uint32_t w, uint32_t hh) { (void)h; (void)w; (void)hh; g_resize_req++; return true; }
+static bool hg_bool(const clap_host_t *h) { (void)h; return false; }
+static void hg_closed(const clap_host_t *h, bool d) { (void)h; (void)d; }
+static const clap_host_gui_t host_gui = { hg_hints, hg_resize, hg_bool, hg_bool, hg_closed };
+static const void *h_ext(const clap_host_t *h, const char *id)
+{
+    (void)h;
+    if (!strcmp(id, CLAP_EXT_PARAMS)) return &host_params;
+    if (!strcmp(id, CLAP_EXT_STATE)) return &host_state;
+    if (!strcmp(id, CLAP_EXT_GUI)) return &host_gui;
+    return NULL;
+}
+static void h_nop(const clap_host_t *h) { (void)h; }
+static const clap_host_t host = { CLAP_VERSION_INIT, NULL, "strum-gui-test", "", "", "0", h_ext, h_nop, h_nop, h_nop };
+
+/* ---------- события ---------- */
+typedef union { clap_event_header_t h; clap_event_note_t n; clap_event_param_value_t p; } any_ev;
+static any_ev in_buf[64]; static uint32_t in_n;
+static uint32_t in_size(const clap_input_events_t *l) { (void)l; return in_n; }
+static const clap_event_header_t *in_get(const clap_input_events_t *l, uint32_t i) { (void)l; return &in_buf[i].h; }
+static const clap_input_events_t in_ev = { NULL, in_size, in_get };
+
+typedef struct { int type; clap_id id; double v; int key; uint32_t time; } outrec;
+static outrec g_out[8192]; static volatile LONG g_nout;
+static bool out_push(const clap_output_events_t *l, const clap_event_header_t *e)
+{
+    (void)l;
+    LONG i = g_nout;
+    if (i >= 8192) return false;
+    outrec r = { e->type, 0, 0, 0, e->time };
+    if (e->type == CLAP_EVENT_PARAM_VALUE) { const clap_event_param_value_t *v = (const void *)e; r.id = v->param_id; r.v = v->value; }
+    else if (e->type == CLAP_EVENT_PARAM_GESTURE_BEGIN || e->type == CLAP_EVENT_PARAM_GESTURE_END) r.id = ((const clap_event_param_gesture_t *)e)->param_id;
+    else if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) r.key = ((const clap_event_note_t *)e)->key;
+    g_out[i] = r;
+    g_nout = i + 1;
+    return true;
+}
+static const clap_output_events_t out_ev = { NULL, out_push };
+
+static float g_audio[2][4096];
+static double g_tempo = 120;
+static long long g_pos;           /* сэмплы от начала */
+
+static void process(const clap_plugin_t *p, uint32_t frames)
+{
+    float *ch[2] = { g_audio[0], g_audio[1] };
+    clap_audio_buffer_t ab = { ch, NULL, 2, 0, 0 };
+    clap_event_transport_t tr;
+    memset(&tr, 0, sizeof tr);
+    tr.header.size = sizeof tr; tr.header.type = CLAP_EVENT_TRANSPORT; tr.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE;
+    tr.tempo = g_tempo;
+    tr.song_pos_beats = (clap_beattime)llround((double)g_pos / 48000.0 * g_tempo / 60.0 * CLAP_BEATTIME_FACTOR);
+    clap_process_t pr;
+    memset(&pr, 0, sizeof pr);
+    pr.steady_time = g_pos; pr.frames_count = frames; pr.transport = &tr;
+    pr.audio_outputs = &ab; pr.audio_outputs_count = 1;
+    pr.in_events = &in_ev; pr.out_events = &out_ev;
+    p->process(p, &pr);
+    g_pos += frames;
+    in_n = 0;
+}
+
+static void push_note(bool on, uint32_t t, int key)
+{
+    clap_event_note_t *n = &in_buf[in_n++].n;
+    memset(n, 0, sizeof *n);
+    n->header.size = sizeof *n; n->header.time = t; n->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    n->header.type = on ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF;
+    n->note_id = -1; n->key = (int16_t)key; n->velocity = 1.0;
+}
+static void push_param(clap_id id, double v)
+{
+    clap_event_param_value_t *e = &in_buf[in_n++].p;
+    memset(e, 0, sizeof *e);
+    e->header.size = sizeof *e; e->header.type = CLAP_EVENT_PARAM_VALUE; e->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    e->param_id = id; e->note_id = -1; e->port_index = -1; e->channel = -1; e->key = -1; e->value = v;
+}
+
+/* Жесты в g_out: число BEGIN, VALUE, END по id. */
+typedef struct { int begin, value, end, other; double last; } gcount;
+static gcount gestures(clap_id id)
+{
+    gcount c = { 0, 0, 0, 0, NAN };
+    for (LONG i = 0; i < g_nout; ++i) {
+        const outrec *r = &g_out[i];
+        bool g = r->type == CLAP_EVENT_PARAM_GESTURE_BEGIN || r->type == CLAP_EVENT_PARAM_GESTURE_END || r->type == CLAP_EVENT_PARAM_VALUE;
+        if (!g) continue;
+        if (r->id != id) { c.other++; continue; }
+        if (r->type == CLAP_EVENT_PARAM_GESTURE_BEGIN) c.begin++;
+        else if (r->type == CLAP_EVENT_PARAM_GESTURE_END) c.end++;
+        else { c.value++; c.last = r->v; }
+    }
+    return c;
+}
+static int any_gestures(void)
+{
+    int n = 0;
+    for (LONG i = 0; i < g_nout; ++i)
+        if (g_out[i].type == CLAP_EVENT_PARAM_GESTURE_BEGIN || g_out[i].type == CLAP_EVENT_PARAM_GESTURE_END ||
+            g_out[i].type == CLAP_EVENT_PARAM_VALUE) ++n;
+    return n;
+}
+
+/* ---------- плагин и окно ---------- */
+static const clap_plugin_factory_t *g_f;
+static const clap_plugin_descriptor_t *g_d;
+
+typedef struct { bool (*key)(const clap_plugin_t *pl, int ch, int code); } key_ext;
+typedef struct {
+    const clap_plugin_t *p;
+    const clap_plugin_gui_t *gui;
+    const clap_plugin_params_t *params;
+    const clap_plugin_state_t *state;
+    const key_ext *key;
+    HWND parent, wnd;
+    int s;
+} inst;
+
+static HWND make_parent(void)
+{
+    return CreateWindowExA(0, "STATIC", "gui_test", WS_POPUP, 0, 0, 1500, 800, NULL, NULL, GetModuleHandleA(NULL), NULL);
+}
+
+static void pump(void) { MSG m; while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } }
+
+static inst open_inst(bool activate)
+{
+    inst x;
+    memset(&x, 0, sizeof x);
+    x.p = g_f->create_plugin(g_f, &host, g_d->id);
+    x.p->init(x.p);
+    if (activate) { x.p->activate(x.p, 48000, 1, 4096); x.p->start_processing(x.p); }
+    x.gui = x.p->get_extension(x.p, CLAP_EXT_GUI);
+    x.params = x.p->get_extension(x.p, CLAP_EXT_PARAMS);
+    x.state = x.p->get_extension(x.p, CLAP_EXT_STATE);
+    x.key = x.p->get_extension(x.p, "strum.gui-key");
+    return x;
+}
+
+static bool open_window(inst *x, double scale)
+{
+    if (!x->gui->create(x->p, CLAP_WINDOW_API_WIN32, false)) return false;
+    x->gui->set_scale(x->p, scale);
+    uint32_t w, h;
+    x->gui->get_size(x->p, &w, &h);
+    x->s = (int)(w / W);
+    x->parent = make_parent();
+    clap_window_t win = { CLAP_WINDOW_API_WIN32, { .win32 = x->parent } };
+    if (!x->gui->set_parent(x->p, &win)) return false;
+    x->gui->show(x->p);
+    x->wnd = FindWindowExA(x->parent, NULL, "STRUMWindow", NULL);
+    pump();
+    return x->wnd != NULL;
+}
+
+static void close_inst(inst *x)
+{
+    if (x->gui) x->gui->destroy(x->p);
+    if (x->parent && IsWindow(x->parent)) DestroyWindow(x->parent);
+    x->p->destroy(x->p);
+    pump();
+}
+
+static LPARAM at(inst *x, int px, int py) { return MAKELPARAM(px * x->s + x->s / 2, py * x->s + x->s / 2); }
+static void down(inst *x, int px, int py, WPARAM mods) { SendMessageA(x->wnd, WM_LBUTTONDOWN, MK_LBUTTON | mods, at(x, px, py)); }
+static void move(inst *x, int px, int py, WPARAM mods) { SendMessageA(x->wnd, WM_MOUSEMOVE, mods, at(x, px, py)); }
+static void up(inst *x, int px, int py) { SendMessageA(x->wnd, WM_LBUTTONUP, 0, at(x, px, py)); }
+static void click(inst *x, int px, int py, WPARAM mods) { down(x, px, py, mods); up(x, px, py); }
+static void dblclick(inst *x, int px, int py)
+{
+    click(x, px, py, 0);
+    SendMessageA(x->wnd, WM_LBUTTONDBLCLK, MK_LBUTTON, at(x, px, py));
+    up(x, px, py);
+}
+static void drag(inst *x, int px, int py, int dy)
+{
+    down(x, px, py, 0);
+    for (int i = 1; i <= 4; ++i) move(x, px, py - dy * i / 4, MK_LBUTTON);
+    up(x, px, py - dy);
+}
+static void wheel(inst *x, int px, int py, int clicks)
+{
+    POINT p = { px * x->s + x->s / 2, py * x->s + x->s / 2 };
+    ClientToScreen(x->wnd, &p);
+    SendMessageA(x->wnd, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)(short)(clicks * WHEEL_DELTA)), MAKELPARAM(p.x, p.y));
+}
+static void rclick(inst *x, int px, int py) { SendMessageA(x->wnd, WM_RBUTTONDOWN, MK_RBUTTON, at(x, px, py)); }
+static void keys(inst *x, const char *s) { for (; *s; ++s) x->key->key(x->p, *s, 0); }
+static void key_code(inst *x, int code) { x->key->key(x->p, 0, code); }
+static void timer(inst *x) { SendMessageA(x->wnd, WM_TIMER, 1, 0); }
+
+/* Кадр через WM_PRINTCLIENT, в физических пикселях окна. */
+static uint32_t *g_frame; static int g_fw, g_fh;
+static void grab(inst *x)
+{
+    g_fw = W * x->s; g_fh = H * x->s;
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = g_fw; bi.bmiHeader.biHeight = -g_fh;
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    void *bits;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    HGDIOBJ old = SelectObject(dc, bm);
+    SendMessageA(x->wnd, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT);
+    GdiFlush();
+    free(g_frame);
+    g_frame = malloc((size_t)g_fw * g_fh * 4);
+    for (int i = 0; i < g_fw * g_fh; ++i) g_frame[i] = ((uint32_t *)bits)[i] & 0xFFFFFFu;
+    SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc);
+}
+static uint32_t pix(inst *x, int px, int py) { return g_frame[(py * x->s) * g_fw + px * x->s]; }
+
+static const char *g_dir;
+static void save_bmp(const char *name)
+{
+    if (!g_dir) return;
+    char path[1024];
+    snprintf(path, sizeof path, "%s\\%s.bmp", g_dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) { printf("  не записать %s\n", path); return; }
+    uint32_t row = (uint32_t)g_fw * 3, pad = (4 - row % 4) % 4, size = (row + pad) * g_fh;
+    uint8_t hdr[54] = { 'B', 'M' };
+    uint32_t v;
+    v = 54 + size; memcpy(hdr + 2, &v, 4); v = 54; memcpy(hdr + 10, &v, 4); v = 40; memcpy(hdr + 14, &v, 4);
+    int32_t iw = g_fw, ih = g_fh; memcpy(hdr + 18, &iw, 4); memcpy(hdr + 22, &ih, 4);
+    hdr[26] = 1; hdr[28] = 24; memcpy(hdr + 34, &size, 4);
+    fwrite(hdr, 1, 54, f);
+    uint8_t *line = calloc(1, row + pad);
+    for (int y = g_fh - 1; y >= 0; --y) {
+        for (int i = 0; i < g_fw; ++i) { uint32_t c = g_frame[y * g_fw + i]; line[i * 3] = c & 255; line[i * 3 + 1] = c >> 8 & 255; line[i * 3 + 2] = c >> 16 & 255; }
+        fwrite(line, 1, row + pad, f);
+    }
+    free(line);
+    fclose(f);
+    printf("  кадр %s\n", path);
+}
+
+/* Состояние плагина → банк, параметры, вид (через src/state.c). */
+static uint8_t g_sbuf[65536]; static size_t g_slen;
+static int64_t os_write(const clap_ostream_t *s, const void *b, uint64_t n)
+{ (void)s; if (g_slen + n > sizeof g_sbuf) return -1; memcpy(g_sbuf + g_slen, b, n); g_slen += n; return (int64_t)n; }
+static size_t g_rpos;
+static int64_t is_read(const clap_istream_t *s, void *b, uint64_t n)
+{ (void)s; uint64_t k = g_slen - g_rpos < n ? g_slen - g_rpos : n; memcpy(b, g_sbuf + g_rpos, k); g_rpos += k; return (int64_t)k; }
+static strum_params g_pv; static strum_bank g_bank; static strum_view g_view;
+static bool read_state(inst *x)
+{
+    g_slen = 0;
+    clap_ostream_t os = { NULL, os_write };
+    return x->state->save(x->p, &os) && strum_state_load_view(&g_pv, &g_bank, &g_view, g_sbuf, g_slen);
+}
+static bool load_state(inst *x) { g_rpos = 0; clap_istream_t is = { NULL, is_read }; return x->state->load(x->p, &is); }
+
+static double value(inst *x, clap_id id) { double v = NAN; x->params->get_value(x->p, id, &v); return v; }
+static void reset_out(void) { g_nout = 0; }
+
+/* ---------- раскладка ячеек, как в gui.c (ui-concept, раздел 3) ---------- */
+typedef struct { int x, y, w, h; } box;
+static box cell_box(int i, int n)
+{
+    int w = (464 - 4 * (n - 1)) / n;
+    if (w > 74) w = 74;
+    return (box){ 8 + i * (w + 4), 174, w, 32 };
+}
+static int cx(box b) { return b.x + b.w / 2; }
+static int cy(box b) { return b.y + b.h / 2; }
+static const int k_tab_x[3] = { 20, 70, 115 };    /* ярлыки CHORD, STROKE, FEEL */
+
+/* Параметры вкладки по порядку окна, которые есть в таблице (как layout_cells). */
+static const uint32_t k_chord[] = { 20, 21, 22, 23, 24, 25, STRUM_P_CHORD_CHANGE };
+static const uint32_t k_feel[] = { STRUM_P_SWING, STRUM_P_HUM_T, STRUM_P_HUM_V, 19, STRUM_P_GATE, STRUM_P_CHORD_WINDOW, STRUM_P_FOLLOW };
+static int tab_ids(int tab, uint32_t *out)
+{
+    const uint32_t *ids = tab == 0 ? k_chord : k_feel;
+    int n = 0;
+    for (int i = 0; i < 7; ++i) if (strum_param_index(ids[i]) >= 0) out[n++] = ids[i];
+    return n;
+}
+
+/* ---------- тесты ---------- */
+
+static void t_size(void)
+{
+    printf("1. размер и масштаб\n");
+    static const double k[] = { 1, 1.25, 1.5, 2, 2.5 };
+    static const int want[] = { 1, 1, 2, 2, 3 };
+    for (int i = 0; i < 5; ++i) {
+        inst x = open_inst(true);
+        CHECK(open_window(&x, k[i]), "окно открылось при %g", k[i]);
+        uint32_t w = 0, h = 0;
+        x.gui->get_size(x.p, &w, &h);
+        CHECK(w == (uint32_t)(W * want[i]) && h == (uint32_t)(H * want[i]), "set_scale %g → %ux%u", k[i], w, h);
+        RECT r; GetClientRect(x.wnd, &r);
+        CHECK(r.right == (LONG)w && r.bottom == (LONG)h, "окно %ldx%ld", r.right, r.bottom);
+        close_inst(&x);
+    }
+    /* кадр 2x = кадр 1x, каждый пиксель квадратом 2×2 */
+    inst a = open_inst(true), b = open_inst(true);
+    open_window(&a, 1); open_window(&b, 2);
+    grab(&a);
+    uint32_t *f1 = malloc(W * H * 4); memcpy(f1, g_frame, W * H * 4);
+    grab(&b);
+    int bad = 0;
+    for (int y = 0; y < H * 2; ++y) for (int i = 0; i < W * 2; ++i) if (g_frame[y * W * 2 + i] != f1[(y / 2) * W + i / 2]) ++bad;
+    CHECK(bad == 0, "кадр 2x ≠ 1x: %d пикселей", bad);
+    save_bmp("window-2x");
+    free(f1);
+    close_inst(&a); close_inst(&b);
+}
+
+static void t_frame(inst *x)
+{
+    printf("2. кадр по ui-concept\n");
+    grab(x);
+    CHECK(pix(x, 0, 23) == 0x2A2622, "черта шапки y 23: %06x", pix(x, 0, 23));
+    CHECK(pix(x, 165, 4) == 0xECE4D8, "выбранный слот 1: %06x", pix(x, 165, 4));
+    CHECK(pix(x, 183, 4) == 0x201D1A, "слот 2 не выбран: %06x", pix(x, 183, 4));
+    CHECK(pix(x, 60, 157) == 0xECE4D8, "открыта STROKE: %06x", pix(x, 60, 157));
+    CHECK(pix(x, 10, 158) == 0x201D1A, "CHORD закрыта: %06x", pix(x, 10, 158));
+    CHECK(pix(x, 135, 4) == 0xECE4D8, "X (Release Stops вкл): %06x", pix(x, 135, 4));
+    CHECK(pix(x, 450, 52) == 0x6B5F50, "струна 1 y 52: %06x", pix(x, 450, 52));
+    save_bmp("window-stroke");
+}
+
+/* Ячейка параметра: протяжка или щелчок → ровно 1 BEGIN, ≥ 1 VALUE, 1 END на её id; get_value = последнее VALUE. */
+static void t_param_cells(inst *x)
+{
+    printf("3. ячейки параметров\n");
+    for (int tab = 0; tab < 3; tab += 2) {
+        click(x, k_tab_x[tab], 160, 0);
+        uint32_t ids[8]; int n = tab_ids(tab, ids);
+        for (int i = 0; i < n; ++i) {
+            int idx = strum_param_index(ids[i]);
+            const strum_param_def *d = strum_param_def_at(idx);
+            box b = cell_box(i, n);
+            double before = value(x, ids[i]);
+            reset_out();
+            if (d->kind == STRUM_PK_FLOAT) drag(x, cx(b), cy(b), before >= d->max ? -40 : 40);
+            else click(x, cx(b), cy(b), 0);
+            process(x->p, 64);
+            gcount c = gestures(ids[i]);
+            double now = value(x, ids[i]);
+            CHECK(c.begin == 1 && c.end == 1 && c.value >= 1 && c.other == 0, "%s: BEGIN %d VALUE %d END %d чужих %d",
+                  d->name, c.begin, c.value, c.end, c.other);
+            CHECK(now != before && now >= d->min && now <= d->max && now == c.last, "%s: %g → %g, последнее VALUE %g",
+                  d->name, before, now, c.last);
+            /* колесо и двойной щелчок — по одному жесту; двойной щелчок — значение по умолчанию */
+            reset_out();
+            wheel(x, cx(b), cy(b), 1);
+            process(x->p, 64);
+            c = gestures(ids[i]);
+            CHECK(c.begin <= 1 && c.begin == c.end && c.value == c.begin, "%s колесо: %d/%d/%d", d->name, c.begin, c.value, c.end);
+            reset_out();
+            dblclick(x, cx(b), cy(b));
+            process(x->p, 64);
+            CHECK(value(x, ids[i]) == d->def, "%s двойной щелчок: %g, ждали %g", d->name, value(x, ids[i]), d->def);
+        }
+        grab(x);
+        save_bmp(tab == 0 ? "window-chord" : "window-feel");
+    }
+    /* шапка: Division списком, X, слот */
+    reset_out();
+    click(x, 90, 10, 0);                       /* открыть список */
+    grab(x);
+    save_bmp("window-division-list");
+    CHECK(pix(x, 73, 100) == 0x201D1A || pix(x, 73, 100) == 0xECE4D8 || pix(x, 73, 100) == 0x4A443D, "список открыт: %06x", pix(x, 73, 100));
+    click(x, 90, 21 + 1 + 4 * 15 + 7, 0);      /* пункт 1/16 */
+    process(x->p, 64);
+    gcount c = gestures(STRUM_P_DIVISION);
+    CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_DIVISION) == 4, "Division из списка: %g (%d/%d)", value(x, STRUM_P_DIVISION), c.begin, c.end);
+    reset_out();
+    wheel(x, 90, 10, 1);                       /* вверх — к 1/1 */
+    process(x->p, 64);
+    CHECK(value(x, STRUM_P_DIVISION) == 3 && gestures(STRUM_P_DIVISION).begin == 1, "Division колесом: %g", value(x, STRUM_P_DIVISION));
+    reset_out();
+    click(x, 143, 12, 0);
+    process(x->p, 64);
+    c = gestures(STRUM_P_RELEASE_STOPS);
+    CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_RELEASE_STOPS) == 0, "X: %g", value(x, STRUM_P_RELEASE_STOPS));
+    click(x, 143, 12, 0);
+    reset_out();
+    click(x, 164 + 18 * 2 + 8, 12, 0);         /* слот 3 */
+    process(x->p, 64);
+    c = gestures(STRUM_P_SLOT);
+    CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_SLOT) == 2, "слот 3: %g", value(x, STRUM_P_SLOT));
+    click(x, 164 + 8, 12, 0);
+    click(x, 90, 10, 0); click(x, 90, 21 + 1 + 2 * 15 + 7, 0);   /* Division 1/4 обратно */
+    process(x->p, 64);
+    click(x, k_tab_x[1], 160, 0);
+}
+
+/* Значение от хоста: следующий тик рисует другое, хосту ничего не идёт. */
+static void t_host_value(inst *x)
+{
+    printf("4. значение от хоста\n");
+    grab(x);
+    uint32_t *f1 = malloc(W * H * 4 * x->s * x->s); memcpy(f1, g_frame, (size_t)W * H * 4 * x->s * x->s);
+    static const clap_id ids[] = { STRUM_P_SLOT, STRUM_P_DIVISION, STRUM_P_GATE, STRUM_P_SWING };
+    static const double vals[] = { 5, 3, 2.5, 60 };
+    for (int i = 0; i < 4; ++i) {
+        reset_out();
+        push_param(ids[i], vals[i]);
+        process(x->p, 64);
+        timer(x);
+        grab(x);
+        CHECK(memcmp(f1, g_frame, (size_t)W * H * 4 * x->s * x->s) != 0, "id %u = %g: кадр не изменился", ids[i], vals[i]);
+        CHECK(any_gestures() == 0, "id %u от хоста: плагин послал %d жестов", ids[i], any_gestures());
+        memcpy(f1, g_frame, (size_t)W * H * 4 * x->s * x->s);
+    }
+    save_bmp("window-slot6-swing");
+    push_param(STRUM_P_SLOT, 0); push_param(STRUM_P_DIVISION, 2); push_param(STRUM_P_GATE, 1); push_param(STRUM_P_SWING, 0);
+    process(x->p, 64);
+    timer(x);
+    free(f1);
+}
+
+/* Моменты note-on первого удара аккорда из 6 нот (сэмплы от нажатия). */
+static int first_stroke(inst *x, long long on[6])
+{
+    static const int C6[6] = { 40, 45, 50, 55, 59, 64 };
+    reset_out();
+    for (int i = 0; i < 6; ++i) push_note(true, 0, C6[i]);
+    long long t0 = g_pos;
+    int n = 0;
+    for (int b = 0; b < 40 && n < 6; ++b) {
+        LONG before = g_nout;
+        long long bs = g_pos;
+        process(x->p, 256);
+        for (LONG i = before; i < g_nout && n < 6; ++i) if (g_out[i].type == CLAP_EVENT_NOTE_ON) on[n++] = bs + g_out[i].time - t0;
+    }
+    for (int i = 0; i < 6; ++i) push_note(false, 0, C6[i]);
+    for (int b = 0; b < 200; ++b) process(x->p, 256);
+    return n;
+}
+
+static void t_stroke_edit(inst *x)
+{
+    printf("5. правка удара\n");
+    long long a[6], b[6];
+    CHECK(first_stroke(x, a) == 6, "удар до правки");
+    int d0 = g_dirty;
+    reset_out();
+    box tb = cell_box(0, 6);                        /* TIME выбранного шага 1 (удар вниз) */
+    drag(x, cx(tb), cy(tb), 30);
+    CHECK(read_state(x) && g_bank.slot[0].step[0].st.time_ms == 75, "TIME 45 + 30: %g", g_bank.slot[0].step[0].st.time_ms);
+    CHECK(g_dirty - d0 == 1, "mark_dirty на жест: %d", g_dirty - d0);
+    process(x->p, 64);
+    CHECK(any_gestures() == 0, "правка удара: %d жестов параметров", any_gestures());
+    CHECK(first_stroke(x, b) == 6, "удар после правки");
+    CHECK(llabs((b[5] - b[0]) - 75LL * 48) <= 2 && llabs((a[5] - a[0]) - 45LL * 48) <= 2, "разнос %lld → %lld сэмплов",
+          a[5] - a[0], b[5] - b[0]);
+    dblclick(x, cx(tb), cy(tb));
+    CHECK(read_state(x) && g_bank.slot[0].step[0].st.time_ms == 45, "двойной щелчок — TIME по умолчанию: %g", g_bank.slot[0].step[0].st.time_ms);
+}
+
+static void t_link(inst *x)
+{
+    printf("6. LINK\n");
+    click(x, 164 + 18 + 8, 12, 0);                  /* слот 2: D - D U - U D U */
+    process(x->p, 64);
+    click(x, 52 + 2, 100, 0);                       /* шаг 1 (вниз) */
+    box sb = cell_box(2, 6), lb = cell_box(5, 6);   /* START, LINK */
+    drag(x, cx(sb), cy(sb), 20);                    /* +10 */
+    read_state(x);
+    const strum_pattern *pt = &g_bank.slot[1];
+    CHECK(pt->step[0].st.start == 110 && pt->step[2].st.start == 110 && pt->step[6].st.start == 110 &&
+          pt->step[3].st.start == 108 && pt->step[1].type == STRUM_STEP_REST, "LINK ON: вниз 110, вверх 108: %g %g %g %g",
+          pt->step[0].st.start, pt->step[2].st.start, pt->step[6].st.start, pt->step[3].st.start);
+    click(x, cx(lb), cy(lb), 0);                    /* LINK OFF */
+    click(x, 52 + 2 * 404 / 8 + 4, 100, 0);         /* шаг 3 (щелчок по ленте только выбирает) */
+    rclick(x, cx(sb), cy(sb)); keys(x, "120"); key_code(x, 2);
+    read_state(x);
+    CHECK(g_bank.slot[1].step[2].st.start == 120 && g_bank.slot[1].step[0].st.start == 110, "LINK OFF: только шаг 3: %g %g",
+          g_bank.slot[1].step[2].st.start, g_bank.slot[1].step[0].st.start);
+    click(x, cx(lb), cy(lb), 0);                    /* LINK ON */
+    click(x, 52 + 2, 100, 0);                       /* шаг 1 */
+    drag(x, cx(sb), cy(sb), 100);                   /* +50: шаг 3 упирается в 127 первым */
+    read_state(x);
+    pt = &g_bank.slot[1];
+    CHECK(pt->step[2].st.start == 127 && pt->step[0].st.start == 117 && pt->step[6].st.start == 117,
+          "упор LINK: %g %g %g", pt->step[0].st.start, pt->step[2].st.start, pt->step[6].st.start);
+    grab(x);
+    save_bmp("window-slot2-link");
+    /* глушение: только VEL */
+    click(x, 164 + 36 + 8, 12, 0);                  /* слот 3: D U X U ... */
+    process(x->p, 64);
+    click(x, 52 + 2 * 404 / 8 + 4, 100, 0);         /* шаг 3 = X */
+    box vb = cell_box(0, 3);
+    drag(x, cx(vb), cy(vb), 10);
+    read_state(x);
+    CHECK(g_bank.slot[2].step[2].st.start == 75 && g_bank.slot[2].step[6].st.start == 75 && g_bank.slot[2].step[0].st.start == 100,
+          "глушения вместе, удар вниз не тронут: %g %g %g", g_bank.slot[2].step[2].st.start, g_bank.slot[2].step[6].st.start,
+          g_bank.slot[2].step[0].st.start);
+    grab(x);
+    save_bmp("window-mute");
+    click(x, 164 + 8, 12, 0);
+    process(x->p, 64);
+}
+
+static void t_icons(inst *x)
+{
+    printf("7. значки, длина, копия слота\n");
+    click(x, 52 + 202 + 4, 100, 0);                 /* слот 1 (DU), шаг 2 (вверх): выбрать по ленте */
+    read_state(x);
+    CHECK(g_view.sel == 1 && g_view.tab == STRUM_TAB_STROKE, "шаг 2 выбран: %d", g_view.sel);
+    /* STR = HIGH, потом смена типа: STR остаётся */
+    box strb = cell_box(4, 6);
+    click(x, cx(strb), cy(strb), 0); click(x, cx(strb), cy(strb), 0);
+    int d0 = g_dirty;
+    click(x, 52 + 202 + 4, 32, 0);                  /* повторный — вверх → глушение */
+    read_state(x);
+    const strum_step *sp = &g_bank.slot[0].step[1];
+    CHECK(sp->type == STRUM_STEP_X && sp->str == STRUM_STR_HIGH && sp->st.start == 70, "тип X, STR HIGH, VEL 70: %d %d %g",
+          sp->type, sp->str, sp->st.start);
+    CHECK(g_dirty - d0 == 1, "смена типа — mark_dirty: %d", g_dirty - d0);
+    click(x, 52 + 202 + 4, 32, 0); click(x, 52 + 202 + 4, 32, 0); click(x, 52 + 202 + 4, 32, 0);
+    read_state(x);
+    CHECK(g_bank.slot[0].step[1].type == STRUM_STEP_U, "по кругу назад к вверх: %d", g_bank.slot[0].step[1].type);
+    /* длина: − до 1, + возвращает прежний шаг */
+    click(x, 460, 44, 0);
+    read_state(x);
+    CHECK(g_bank.slot[0].len == 1 && g_view.sel == 0, "длина 1, шаг 1: %d %d", g_bank.slot[0].len, g_view.sel);
+    click(x, 460, 44, 0);
+    read_state(x);
+    CHECK(g_bank.slot[0].len == 1, "− на 1 не реагирует");
+    click(x, 474, 44, 0);
+    read_state(x);
+    CHECK(g_bank.slot[0].len == 2 && g_bank.slot[0].step[1].type == STRUM_STEP_U && g_bank.slot[0].step[1].str == STRUM_STR_HIGH,
+          "+ вернул шаг 2 как был");
+    for (int i = 0; i < 20; ++i) click(x, 474, 44, 0);
+    read_state(x);
+    CHECK(g_bank.slot[0].len == 16, "длина не больше 16: %d", g_bank.slot[0].len);
+    grab(x);
+    save_bmp("window-16-steps");
+    for (int i = 0; i < 14; ++i) click(x, 460, 44, 0);
+    /* Ctrl+клик: слот 1 → 4, затем жест Slot */
+    reset_out();
+    d0 = g_dirty;
+    click(x, 164 + 18 * 3 + 8, 12, MK_CONTROL);
+    process(x->p, 64);
+    read_state(x);
+    gcount c = gestures(STRUM_P_SLOT);
+    CHECK(!memcmp(&g_bank.slot[3], &g_bank.slot[0], sizeof g_bank.slot[0]) && g_pv.v[STRUM_I_SLOT] == 3 && c.begin == 1 && c.end == 1,
+          "копия слота 1 в 4 и выбор 4");
+    CHECK(g_dirty - d0 == 1, "копия — mark_dirty: %d", g_dirty - d0);
+    grab(x);
+    save_bmp("window-slot-copied");
+    click(x, 164 + 8, 12, 0);
+    process(x->p, 64);
+}
+
+/* Одна формула: столбики ленты стоят там, где их ставит strum_step_layout (как ядро). */
+static void t_formula(inst *x)
+{
+    printf("8. лента = раскладка ядра\n");
+    static const double tempos[] = { 70, 120, 160 };
+    static const int divs[] = { 2, 3, 4 };
+    int bad = 0, checked = 0;
+    for (int ti = 0; ti < 3; ++ti) for (int di = 0; di < 3; ++di) for (int slot = 0; slot < STRUM_SLOTS; ++slot) {
+        g_tempo = tempos[ti];
+        push_param(STRUM_P_SLOT, slot); push_param(STRUM_P_DIVISION, divs[di]);
+        process(x->p, 64);
+        timer(x);
+        grab(x);
+        read_state(x);
+        const strum_pattern *pt = &g_bank.slot[slot];
+        double step = strum_division_loop(divs[di]) / 2, sw = 404.0 / pt->len, u = (sw - 5) / step, bpms = g_tempo / 60000.0;
+        for (int j = 0; j < pt->len; ++j) {
+            const strum_step *sp = &pt->step[j];
+            if (sp->type != STRUM_STEP_D && sp->type != STRUM_STEP_U) continue;
+            int str[6]; double off[6], len; float vel[6];
+            int m = strum_step_layout(sp, 6, bpms, 0.95 * step, step, NULL, NULL, str, off, vel, &len);
+            int sel = j == 0;                       /* выбранный шаг — один на все слоты */
+            for (int k = 0; k < m; ++k) {
+                if (vel[k] <= 0) continue;
+                int px = 52 + (int)lround(j * sw) + 2 + (int)lround(off[k] * u), y = 52 + 18 * str[k];
+                int h = 2 + (int)lround(vel[k] / 127.0 * 13);
+                uint32_t want = sp->type == STRUM_STEP_D ? (sel ? 0xF0A040 : 0xB07830) : (sel ? 0x50B8D8 : 0x3A88A0);
+                ++checked;
+                if (pix(x, px + 1, y) != want || pix(x, px + 1, y + 1 - h) != want) {
+                    if (bad < 5) printf("    темп %g div %d слот %d шаг %d струна %d: x %d %06x\n", g_tempo, divs[di], slot + 1, j + 1, str[k], px, pix(x, px + 1, y));
+                    ++bad;
+                }
+                if (off[k] / step > 0.95 + 1e-9) ++bad;
+            }
+        }
+    }
+    CHECK(bad == 0 && checked > 500, "столбики: %d неверных из %d", bad, checked);
+    g_tempo = 120;
+    push_param(STRUM_P_SLOT, 0); push_param(STRUM_P_DIVISION, 2);
+    process(x->p, 64);
+    timer(x);
+}
+
+static void t_entry(inst *x)
+{
+    printf("9. ввод числа\n");
+    box tb = cell_box(0, 6);
+    rclick(x, cx(tb), cy(tb));
+    keys(x, "150");
+    grab(x);
+    save_bmp("window-entry");
+    key_code(x, 2);
+    read_state(x);
+    CHECK(g_bank.slot[0].step[0].st.time_ms == 150, "ввод 150: %g", g_bank.slot[0].step[0].st.time_ms);
+    rclick(x, cx(tb), cy(tb)); keys(x, "999"); key_code(x, 2);
+    read_state(x);
+    CHECK(g_bank.slot[0].step[0].st.time_ms == 200, "999 → край 200: %g", g_bank.slot[0].step[0].st.time_ms);
+    rclick(x, cx(tb), cy(tb)); keys(x, "5"); key_code(x, 3);
+    read_state(x);
+    CHECK(g_bank.slot[0].step[0].st.time_ms == 200, "Esc — прежнее: %g", g_bank.slot[0].step[0].st.time_ms);
+    rclick(x, cx(tb), cy(tb)); keys(x, "45"); click(x, 300, 100, 0);
+    read_state(x);
+    CHECK(g_bank.slot[0].step[0].st.time_ms == 45, "щелчок мимо — принять: %g", g_bank.slot[0].step[0].st.time_ms);
+    CHECK(!x->key->key(x->p, '5', 0), "без ввода клавиша остаётся хосту");
+    /* параметр: один жест */
+    click(x, k_tab_x[2], 160, 0);
+    uint32_t ids[8]; int n = tab_ids(2, ids);
+    box sb = cell_box(0, n);                        /* SWING */
+    reset_out();
+    rclick(x, cx(sb), cy(sb)); keys(x, "50"); key_code(x, 2);
+    process(x->p, 64);
+    gcount c = gestures(ids[0]);
+    CHECK(c.begin == 1 && c.value == 1 && c.end == 1 && value(x, ids[0]) == 50, "ввод Swing 50: %g (%d/%d/%d)", value(x, ids[0]), c.begin, c.value, c.end);
+    dblclick(x, cx(sb), cy(sb));
+    process(x->p, 64);
+    click(x, k_tab_x[1], 160, 0);
+}
+
+static void t_view(inst *x)
+{
+    printf("10. VIEW\n");
+    int d0 = g_dirty;
+    click(x, k_tab_x[2], 160, 0);                   /* FEEL */
+    click(x, k_tab_x[1], 160, 0); click(x, 52 + 202 + 4, 100, 0);   /* шаг 2 на ленте → STROKE */
+    box lb = cell_box(5, 6);
+    click(x, cx(lb), cy(lb), 0);                    /* LINK OFF */
+    click(x, k_tab_x[2], 160, 0);                   /* FEEL */
+    CHECK(g_dirty == d0, "смена вида не зовёт mark_dirty: %d", g_dirty - d0);
+    CHECK(read_state(x) && g_view.tab == STRUM_TAB_FEEL && g_view.sel == 1 && g_view.link == 0, "вид: %d %d %d", g_view.tab, g_view.sel, g_view.link);
+    inst y = open_inst(true);
+    CHECK(load_state(&y), "load в новый экземпляр");
+    CHECK(open_window(&y, 1), "окно второго экземпляра");
+    CHECK(read_state(&y) && g_view.tab == STRUM_TAB_FEEL && g_view.sel == 1 && g_view.link == 0, "вид после load: %d %d %d",
+          g_view.tab, g_view.sel, g_view.link);
+    grab(&y);
+    CHECK(pix(&y, 110, 157) == 0xECE4D8, "открыта FEEL после load");
+    /* два экземпляра с открытыми окнами — у каждого своё */
+    grab(x);
+    CHECK(pix(x, 110, 157) == 0xECE4D8, "первое окно живо");
+    close_inst(&y);
+    click(x, k_tab_x[1], 160, 0);
+    click(x, cx(lb), cy(lb), 0);                    /* LINK ON */
+    click(x, 52 + 2, 100, 0);
+}
+
+static void t_life(void)
+{
+    printf("11. жизнь окна\n");
+    inst x = open_inst(true);
+    open_window(&x, 1);
+    click(&x, k_tab_x[2], 160, 0);
+    uint32_t ids[8]; int n = tab_ids(2, ids);
+    box b = cell_box(0, n);
+    reset_out();
+    down(&x, cx(b), cy(b), 0); move(&x, cx(b), cy(b) - 10, MK_LBUTTON);
+    SendMessageA(x.wnd, WM_CAPTURECHANGED, 0, 0);
+    up(&x, cx(b), cy(b) - 10);
+    process(x.p, 64);
+    gcount c = gestures(ids[0]);
+    CHECK(c.begin == 1 && c.end == 1, "потеря захвата: END ровно один: %d/%d", c.begin, c.end);
+    reset_out();
+    down(&x, cx(b), cy(b), 0); move(&x, cx(b), cy(b) - 20, MK_LBUTTON);
+    DestroyWindow(x.parent);                        /* хост уничтожил родителя посреди протяжки */
+    pump();
+    process(x.p, 64);
+    c = gestures(ids[0]);
+    CHECK(c.begin == 1 && c.end == 1, "родитель уничтожен: END ровно один: %d/%d", c.begin, c.end);
+    x.parent = make_parent();
+    clap_window_t win = { CLAP_WINDOW_API_WIN32, { .win32 = x.parent } };
+    CHECK(x.gui->set_parent(x.p, &win), "повторный set_parent");
+    x.wnd = FindWindowExA(x.parent, NULL, "STRUMWindow", NULL);
+    CHECK(x.wnd != NULL, "окно создано заново");
+    if (x.wnd) { grab(&x); CHECK(pix(&x, 110, 157) == 0xECE4D8, "вид тот же (FEEL)"); }
+    /* state.load посреди протяжки удара — протяжка брошена */
+    click(&x, k_tab_x[1], 160, 0);
+    read_state(&x);
+    size_t saved = g_slen;
+    box tb = cell_box(0, 6);
+    down(&x, cx(tb), cy(tb), 0); move(&x, cx(tb), cy(tb) - 10, MK_LBUTTON);
+    g_slen = saved;
+    load_state(&x);
+    timer(&x);
+    move(&x, cx(tb), cy(tb) - 40, MK_LBUTTON); up(&x, cx(tb), cy(tb) - 40);
+    read_state(&x);
+    CHECK(g_bank.slot[0].step[0].st.time_ms == 45, "после load протяжка не пишет поверх: %g", g_bank.slot[0].step[0].st.time_ms);
+    close_inst(&x);
+}
+
+/* Потоки: process в своём потоке, протяжки параметров и ударов из главного — END не теряются. */
+static volatile LONG g_stop;
+static DWORD WINAPI audio_thread(LPVOID a)
+{
+    const clap_plugin_t *p = a;
+    while (!g_stop) { process(p, 256); Sleep(0); }
+    return 0;
+}
+static void t_threads(void)
+{
+    printf("12. потоки\n");
+    inst x = open_inst(true);
+    open_window(&x, 1);
+    click(&x, k_tab_x[2], 160, 0);
+    uint32_t ids[8]; int n = tab_ids(2, ids);
+    box b = cell_box(0, n), tb = cell_box(0, 6);
+    click(&x, k_tab_x[1], 160, 0);                 /* STROKE: в цикле FEEL ↔ STROKE */
+    reset_out();
+    g_stop = 0;
+    HANDLE th = CreateThread(NULL, 0, audio_thread, (LPVOID)x.p, 0, NULL);
+    DWORD t0 = GetTickCount();
+    int drags = 0;
+    while (GetTickCount() - t0 < 2000 && drags < 400) {
+        click(&x, k_tab_x[2], 160, 0);
+        drag(&x, cx(b), cy(b), (drags & 1) ? -30 : 30);
+        click(&x, k_tab_x[1], 160, 0);
+        drag(&x, cx(tb), cy(tb), (drags & 1) ? -5 : 5);
+        ++drags;
+    }
+    g_stop = 1;
+    WaitForSingleObject(th, INFINITE);
+    CloseHandle(th);
+    process(x.p, 64);
+    gcount c = gestures(ids[0]);
+    CHECK(c.begin == drags && c.end == drags, "%d протяжек: BEGIN %d END %d", drags, c.begin, c.end);
+    close_inst(&x);
+}
+
+/* Неактивный плагин: правка видна в get_value; после activate старых жестов хосту не приходит. */
+static void t_inactive(void)
+{
+    printf("13. неактивный плагин\n");
+    inst x = open_inst(false);
+    open_window(&x, 1);
+    click(&x, 143, 12, 0);
+    CHECK(value(&x, STRUM_P_RELEASE_STOPS) == 0, "правка у неактивного видна: %g", value(&x, STRUM_P_RELEASE_STOPS));
+    x.p->activate(x.p, 48000, 1, 4096); x.p->start_processing(x.p);
+    reset_out();
+    process(x.p, 64);
+    CHECK(any_gestures() == 0, "после activate жестов нет: %d", any_gestures());
+    close_inst(&x);
+}
+
+int main(int argc, char **argv)
+{
+    const char *path = argc > 1 ? argv[1] : "build\\out\\STRUM.clap";
+    g_dir = argc > 2 ? argv[2] : NULL;
+    HMODULE m = LoadLibraryA(path);
+    if (!m) { printf("нет %s\n", path); return 2; }
+    const clap_plugin_entry_t *e = (const void *)GetProcAddress(m, "clap_entry");
+    e->init(path);
+    g_f = e->get_factory(CLAP_PLUGIN_FACTORY_ID);
+    g_d = g_f->get_plugin_descriptor(g_f, 0);
+
+    t_size();
+    inst x = open_inst(true);
+    CHECK(open_window(&x, 1), "окно открылось");
+    process(x.p, 64);
+    t_frame(&x);
+    t_param_cells(&x);
+    t_host_value(&x);
+    t_stroke_edit(&x);
+    t_link(&x);
+    t_icons(&x);
+    t_formula(&x);
+    t_entry(&x);
+    t_view(&x);
+    close_inst(&x);
+    t_life();
+    t_threads();
+    t_inactive();
+
+    e->deinit();
+    printf("\ngui_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
+    if (g_fail) printf("ошибок: %d\n", g_fail);
+    return g_fail ? 1 : 0;
+}

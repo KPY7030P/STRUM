@@ -429,13 +429,20 @@ Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Л
   такты 113-114  Mode SCALE, Key A, Scale MIN, GTR: клавиши A B C D E F G A по доле — Am, Bdim, C, Dm, Em, F, G, Am
   такт 115       Mode OFF, Voice Input VOICED, GTR: сыгранный C (C3 E3 G3) звучит гитарным C, как в такте 105
   такт 116       то же, Voice PIANO: сыгранный Am (A2 C3 E3) звучит плотно от A
+Этап 8, такты 117-124: окно STRUM. Аккорд из 6 нот, темп 70; ленты меняют Slot, Division и Swing на тактовой черте.
+Открыть окно STRUM (гаечный ключ на устройстве) и смотреть во время игры: окно идёт за лентами.
+  такт 117  слот 2, 1/4          такт 118  слот 3          такт 119  слот 5, 1/8          такт 120  слот 6
+  такт 121  Swing 50 (значки вверх сдвинуты вправо)        такт 122  Swing 100
+  такт 123  слот 1, 1/16, Swing 50                         такт 124  слот 8, 1/4T, Swing 0
+  Правка ячеек окна и ударов — по чек-листу docs/owner-check-8.md.
 Объективная проверка (главная): Claude делает её сам через ableton-probe (docs/LIVE_AUTOMATION.md). Руками:
-луп выключить, встать на такт 1, запись (F9), доиграть до такта 117, Stop, сохранить (Ctrl+S) и сказать
+луп выключить, встать на такт 1, запись (F9), доиграть до такта 125, Stop, сохранить (Ctrl+S) и сказать
 Claude — он сверит записанные ноты со своей копией формул (python tools/check_live_recording.py).
 Проверка лупа этапа 2: луп включить обратно, запись с такта 1, дать лупу 45-48 прокрутиться 2 раза, Stop.
 Чек-листы: docs/owner-check-1.md (такты 1-24), docs/owner-check-2.md (25-48), docs/owner-check-3.md (49-60),
 docs/owner-check-4.md (61-76),
-docs/owner-check-5.md (77-92), docs/owner-check-6.md (93-104), docs/owner-check-7.md (105-116).
+docs/owner-check-5.md (77-92), docs/owner-check-6.md (93-104), docs/owner-check-7.md (105-116),
+docs/owner-check-8.md (117-124, окно).
 '''
 with open(os.path.join(OUT_DIR, 'КАК ПОЛЬЗОВАТЬСЯ.txt'), 'w', encoding='utf-8', newline=chr(10)) as f:
     f.write(GUIDE_RU)

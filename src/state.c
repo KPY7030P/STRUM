@@ -42,9 +42,16 @@ static void set_step_field(strum_step *s, uint32_t f, double v)
 
 /* ---------- сохранение ---------- */
 
+void strum_view_defaults(strum_view *v) { v->tab = STRUM_TAB_STROKE; v->sel = 0; v->link = 1; }
+
 size_t strum_state_save(const strum_params *p, const strum_bank *b, uint8_t *buf, size_t cap)
 {
-    size_t need = STRUM_STATE_MAX_BYTES;
+    return strum_state_save_view(p, b, NULL, buf, cap);
+}
+
+size_t strum_state_save_view(const strum_params *p, const strum_bank *b, const strum_view *view, uint8_t *buf, size_t cap)
+{
+    size_t need = STRUM_STATE_MAX_BYTES - (view ? 0 : STRUM_STATE_VIEW_BYTES);
     if (cap < need) return 0;
     memcpy(buf, "STRM", 4);
     put32(buf + 4, STRUM_STATE_VERSION);
@@ -56,6 +63,14 @@ size_t strum_state_save(const strum_params *p, const strum_bank *b, uint8_t *buf
     for (int i = 0; i < STRUM_NPARAMS; ++i, q += 12) {
         put32(q, strum_param_def_at(i)->id);
         put64(q + 4, p->v[i]);
+    }
+    if (view) {
+        const double vf[STRUM_VF_N] = { view->tab, view->sel, view->link };
+        put32(q, STRUM_STATE_BLOCK_VIEW);
+        put32(q + 4, (uint32_t)(STRUM_STATE_VIEW_BYTES - 8));
+        put32(q + 8, STRUM_VF_N);
+        q += 12;
+        for (uint32_t f = 1; f <= STRUM_VF_N; ++f, q += 12) { put32(q, f); put64(q + 4, vf[f - 1]); }
     }
     put32(q, STRUM_STATE_BLOCK_BANK);
     put32(q + 4, (uint32_t)(STRUM_STATE_BANK_BYTES - 8));
@@ -111,10 +126,17 @@ static bool load_bank(strum_bank *b, const uint8_t *d, uint32_t blen)
 
 bool strum_state_load(strum_params *p, strum_bank *b, const uint8_t *buf, size_t len)
 {
+    return strum_state_load_view(p, b, NULL, buf, len);
+}
+
+bool strum_state_load_view(strum_params *p, strum_bank *b, strum_view *view, const uint8_t *buf, size_t len)
+{
     if (len < 8 || memcmp(buf, "STRM", 4) || get32(buf + 4) != STRUM_STATE_VERSION) return false;
     strum_params r;
     strum_params_defaults(&r);
     strum_bank rb = strum_factory_bank;                     /* ~5 КБ */
+    strum_view rv;
+    strum_view_defaults(&rv);
     size_t at = 8;
     while (at < len) {
         if (len - at < 8) return false;
@@ -130,6 +152,17 @@ bool strum_state_load(strum_params *p, strum_bank *b, const uint8_t *buf, size_t
                 int idx = strum_param_index(get32(d + 4 + k * 12));
                 if (idx >= 0) r.v[idx] = strum_param_clamp(idx, get64(d + 8 + k * 12));
             }
+        } else if (type == STRUM_STATE_BLOCK_VIEW) {
+            if (blen < 4) return false;
+            uint32_t n = get32(d);
+            if (n > (blen - 4) / 12) return false;
+            for (uint32_t k = 0; k < n; ++k) {
+                uint32_t f = get32(d + 4 + k * 12);
+                double v = get64(d + 8 + k * 12);
+                if (f == STRUM_VF_TAB)  rv.tab = clampi(v, 0, STRUM_TABS - 1, rv.tab);
+                if (f == STRUM_VF_SEL)  rv.sel = clampi(v, 0, STRUM_STEPS - 1, rv.sel);
+                if (f == STRUM_VF_LINK) rv.link = clampi(v, 0, 1, rv.link);
+            }
         } else if (type == STRUM_STATE_BLOCK_BANK) {
             if (!load_bank(&rb, d, blen)) return false;
         }
@@ -137,5 +170,6 @@ bool strum_state_load(strum_params *p, strum_bank *b, const uint8_t *buf, size_t
     }
     *p = r;
     *b = rb;
+    if (view) *view = rv;
     return true;
 }
