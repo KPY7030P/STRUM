@@ -1,4 +1,4 @@
-/* core_test: ядро STRUM без CLAP. Сценарии 1-26 из docs/ARCHITECTURE.md («Как тестировать»).
+/* core_test: ядро STRUM без CLAP. Сценарии 1-27 из docs/ARCHITECTURE.md («Как тестировать»).
  * Ожидаемые моменты считаются своей копией формул (не через curve.c). Выход: 0 — всё прошло. */
 #include "../../src/strum.h"
 #include "../../src/clock.h"
@@ -28,6 +28,8 @@ typedef struct {
     double params[STRUM_NPARAMS]; bool set[STRUM_NPARAMS];
     const strum_bank *bank;           /* NULL — заводской */
     uint32_t seed;                    /* зерно humanize; 0 — зерно ядра по умолчанию */
+    bool no_pos;                      /* транспорт стоит: позиции нет (Start как KEY) */
+    double bar_len;                   /* длина такта, доли; 0 — 4/4 */
 } scen;
 
 static rec g_rec[8192]; static int g_nrec;
@@ -70,8 +72,10 @@ static int run(const scen *sc)
     }
     while (at < total) {
         int frames = sc->blocks[bi++ % sc->nblocks];
-        double pos = at * sc->tempo / 60.0 / SR;
-        double start = clock_block(&ck, (uint32_t)frames, sc->tempo, true, pos);
+        double pos = at * sc->tempo / 60.0 / SR, bl = sc->bar_len > 0 ? sc->bar_len : 4;
+        double start = clock_block(&ck, (uint32_t)frames, sc->tempo, !sc->no_pos, sc->no_pos ? 0 : pos,
+                                   floor(pos / bl) * bl, bl);
+        st.grid = clock_grid(&ck);
         int nin = 0;
         while (ei < n) {
             const ev *e = &sc->evs[order[ei]];
@@ -294,15 +298,22 @@ static void test5(void)
 {
     printf("сц.5 параметры и сохранение\n");
     strum_params p; strum_params_defaults(&p);
-    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18 };
-    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0 };
+    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 };
+    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0 };
     for (int i = 0; i < STRUM_NPARAMS; ++i) {
         CHECK(p.v[i] == def[i], "дефолт id %u = %g, ждали %g", ids[i], p.v[i], def[i]);
         CHECK(strum_param_def_at(i)->id == ids[i], "id по индексу %d: %u, ждали %u", i, strum_param_def_at(i)->id, ids[i]);
         CHECK(strum_param_index(ids[i]) == i, "индекс id %u", ids[i]);
     }
     for (uint32_t id = 2; id <= 9; ++id) CHECK(strum_param_index(id) == -1, "id %u этапа 1 остался", id);
-    CHECK(strum_param_index(19) == -1 && strum_param_index(0) == -1, "неизвестный id");
+    CHECK(strum_param_index(20) == -1 && strum_param_index(0) == -1, "неизвестный id");
+    {   /* Start (этап 6): список KEY, 1/16, 1/8, 1/4, BAR; текст туда и обратно */
+        char b[32]; double v = -1;
+        strum_param_to_text(STRUM_I_START, 4, b, sizeof b);
+        CHECK(!strcmp(b, "BAR") && strum_param_clamp(STRUM_I_START, 7) == 4, "Start: текст %s", b);
+        CHECK(strum_param_from_text(STRUM_I_START, "1/8", &v) && v == 2, "Start из текста 1/8: %g", v);
+        CHECK(strum_param_from_text(STRUM_I_START, "1/16", &v) && v == 1, "Start из текста 1/16: %g", v);
+    }
     CHECK(strum_param_clamp(STRUM_I_SWING, 101) == 100 && strum_param_clamp(STRUM_I_HUM_T, 31) == 30 &&
           strum_param_clamp(STRUM_I_HUM_V, -1) == 0 && strum_param_clamp(STRUM_I_FOLLOW, 150) == 100, "обрезка живого удара");
     CHECK(strum_param_clamp(STRUM_I_SLOT, 9) == 7 && strum_param_clamp(STRUM_I_SLOT, 2.4) == 2, "обрезка Slot");
@@ -543,6 +554,7 @@ typedef struct {
     long long jump_at; double jump_to;   /* перескок вперёд в сэмпле jump_at */
     long long total;
     const int *blocks; int nblocks;
+    int start;                      /* Start (этап 6) */
 } hostsc;
 
 static double tempo_of(const hostsc *h, double b)
@@ -595,6 +607,7 @@ static void run_host(const hostsc *h, const hev *e, int ne, int division)
 {
     static strum st; strum_init(&st);
     st.params.v[STRUM_I_DIVISION] = division;
+    st.params.v[STRUM_I_START] = h->start;
     strum_clock ck; clock_reset(&ck, SR);
     static strum_in in[256]; static strum_out out[4096];
     bool was_playing = false;
@@ -606,7 +619,8 @@ static void run_host(const hostsc *h, const hev *e, int ne, int division)
         double tempo = tempo_of(h, h_pos[at]);
         if (was_playing && !playing) strum_forget(&st);
         was_playing = playing;
-        double start = clock_block(&ck, (uint32_t)frames, tempo, playing, h_pos[at]);
+        double start = clock_block(&ck, (uint32_t)frames, tempo, playing, h_pos[at], floor(h_pos[at] / 4) * 4, 4);
+        st.grid = clock_grid(&ck);
         int nin = 0;
         while (ei < ne && e[ei].t < at + frames) {
             strum_in *x = &in[nin++]; memset(x, 0, sizeof *x);
@@ -1252,6 +1266,82 @@ static void test26(void)
     }
 }
 
+/* 27: Start (этап 6) — первый удар по сетке транспорта. Одно правило: ближайшая точка сетки Start, опоздание
+ * прощается до 1/32 ноты (1/8 доли); позже — следующая точка. Аккорд 5 нот, 1/4, 120 BPM: доля = 24000 сэмплов. */
+static void expect_starts(const char *what, const double *want, int nw)
+{
+    long long t[64]; int dir[64];
+    int ns = strokes(t, dir, 64), bad = 0;
+    CHECK(ns == nw, "%s: ударов %d, ждали %d", what, ns, nw);
+    for (int k = 0; k < ns && k < nw; ++k) {
+        long long ideal = (long long)ceil(want[k] * 24000.0 - 1e-6);
+        int d = (k % 2) ? STRUM_UP : STRUM_DOWN;
+        if (llabs(t[k] - ideal) > 1 || dir[k] != d) {
+            if (bad++ < 5) printf("  %s: удар %d в %lld (%.4f), ждали %lld (%.4f)\n", what, k, t[k], t[k] / 24000.0, ideal, want[k]);
+        }
+    }
+    CHECK(bad == 0, "%s: %d ударов не там", what, bad);
+    check_pairs(what);
+}
+static void start_case(const char *what, int start, double on, double off, double window, bool no_pos, double bar_len,
+                       const double *want, int nw)
+{
+    printf("%s\n", what);
+    ev e[16]; int n = chord_evs(e, 0, CH5, 5, on, off, 0);
+    scen s; scen_init(&s, 120, e, n, off + 2);
+    scen_param(&s, STRUM_P_DIVISION, 2); scen_param(&s, STRUM_P_START, start);
+    if (window > 0) scen_param(&s, STRUM_P_CHORD_WINDOW, window);
+    s.no_pos = no_pos; s.bar_len = bar_len;
+    static const int bvar[] = { 100, 1, 512, 33, 256, 7 };
+    s.blocks = bvar; s.nblocks = 6;
+    run(&s);
+    expect_starts(what, want, nw);
+}
+static void test27(void)
+{
+    static const double early[] = { 1.0, 1.5, 2.0, 2.5, 3.0 };
+    start_case("сц.27 1/4: на 1/32 раньше доли — первый удар на доле", STRUM_START_4, 0.875, 3.2, 0, false, 0, early, 5);
+    static const double l64[] = { 1.0625, 1.5, 2.0, 2.5, 3.0 };
+    start_case("сц.27 1/4: на 1/64 позже — сразу, дальше по сетке", STRUM_START_4, 1.0625, 3.2, 0, false, 0, l64, 5);
+    static const double l64w[] = { 1.0825, 1.5, 2.0, 2.5, 3.0 };    /* окно 10 мс = 0.02 доли */
+    start_case("сц.27 1/4: на 1/64 позже, окно 10 мс — сразу плюс окно", STRUM_START_4, 1.0625, 3.2, 10, false, 0, l64w, 5);
+    static const double l32[] = { 1.125, 1.5, 2.0, 2.5, 3.0 };
+    start_case("сц.27 1/4: ровно на 1/32 позже — ещё прощено", STRUM_START_4, 1.125, 3.2, 0, false, 0, l32, 5);
+    static const double l16[] = { 2.0, 2.5, 3.0 };
+    start_case("сц.27 1/4: на 1/16 позже — ждёт следующей доли", STRUM_START_4, 1.25, 3.2, 0, false, 0, l16, 3);
+    static const double e8[] = { 1.0, 1.5 };
+    start_case("сц.27 1/8: на 1/32 раньше 1/8", STRUM_START_8, 0.875, 1.6, 0, false, 0, e8, 2);
+    static const double l8[] = { 1.5, 2.0 };     /* 1.2: от 1.0 опоздание 0.2 > 1/32 — следующая точка 1/8, 1.5 */
+    start_case("сц.27 1/8: на 0.2 доли позже — следующая 1/8", STRUM_START_8, 1.2, 2.2, 0, false, 0, l8, 2);
+    static const double e16[] = { 1.25, 1.75, 2.25 };
+    start_case("сц.27 1/16: между точками ближе к 1.25 — 1.25", STRUM_START_16, 1.2, 2.4, 0, false, 0, e16, 3);
+    static const double bar_e[] = { 4.0, 4.5, 5.0 };
+    start_case("сц.27 BAR: на 1/32 раньше такта — на такте", STRUM_START_BAR, 3.875, 5.2, 0, false, 0, bar_e, 3);
+    start_case("сц.27 BAR: на 1/32 раньше доли — ждёт такта", STRUM_START_BAR, 0.875, 5.2, 0, false, 0, bar_e, 3);
+    static const double bar_l[] = { 4.0625, 4.5, 5.0 };
+    start_case("сц.27 BAR: на 1/64 позже такта — сразу", STRUM_START_BAR, 4.0625, 5.2, 0, false, 0, bar_l, 3);
+    static const double bar3[] = { 3.0, 3.5, 4.0 };
+    start_case("сц.27 BAR 3/4: такт 3 доли", STRUM_START_BAR, 2.0, 4.2, 0, false, 3, bar3, 3);
+    static const double key[] = { 0.875, 1.375, 1.875, 2.375, 2.875 };
+    start_case("сц.27 KEY: от нажатия", STRUM_START_KEY, 0.875, 3.2, 0, false, 0, key, 5);
+    start_case("сц.27 1/4 без транспорта — как KEY", STRUM_START_4, 0.875, 3.2, 0, true, 0, key, 5);
+
+    /* луп 0-4: нажатие на 3.875 (1/32 до конца лупа) — точка сетки 4.0 = стык, транспорт уже на 0.0: удары на стыке
+     * и дальше по сетке после возврата */
+    printf("сц.27 1/4: нажатие перед стыком лупа\n");
+    static hostsc h; memset(&h, 0, sizeof h);
+    static const tseg flat[] = { { 0, 120, 120 } };
+    static const int b256[] = { 256 };
+    h.seg = flat; h.nseg = 1; h.blocks = b256; h.nblocks = 1;
+    h.loop_s = 0; h.loop_e = 4; h.stop_from = h.stop_to = -1; h.jump_at = -1;
+    h.total = 96000 + 48000; h.start = STRUM_START_4;
+    host_build(&h);
+    hev he[16]; int ne = chord_hev(he, 93000, 96000 + 30000);
+    run_host(&h, he, ne, 2);
+    static const double lp[] = { 4.0, 4.5, 5.0 };      /* в сэмплах от начала: 96000, 108000, 120000 */
+    expect_starts("сц.27 луп", lp, 3);
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -1262,6 +1352,7 @@ int main(void)
     test14(); test15(); test16(0); test16(1);
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
+    test27();
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
     if (g_fail) printf("ошибок: %d\n", g_fail);
     return g_fail ? 1 : 0;

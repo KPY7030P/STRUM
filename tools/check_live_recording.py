@@ -10,7 +10,8 @@
 Читает записанное на дорожке «Запись выхода» и сверяет с тем, что должно было прозвучать по сценарию
 (tools/live_scenario.py). Ожидаемое считает своя короткая копия поведения STRUM на Python (независимо от
 кода плагина): рисунки слотов (вниз, вверх, глушение, пауза, часть струн), кривая TIME + SHAPE, сила
-START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»), swing, follow.
+START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»), swing, follow,
+Start (первый удар по сетке транспорта).
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
 допуск — один блок Live (--block, сэмплов) на шестнадцатой со ступенью и на рампе.
@@ -136,6 +137,12 @@ def simulate(quant=None):
             st['pend'].append((on, key, vel, on + gate, ht, params[17]))
         st['pend'].sort(key=lambda p: p[0])
 
+    def start_point(t):         # Start: ближайшая точка сетки от начала такта, опоздание прощается до 1/32
+        g = S.START_GRID[int(params[19])]
+        if g is None: return t
+        late = t % g
+        return t - late if late <= S.LATE_FORGIVE and late <= g - late else t - late + g
+
     def stop_all():
         st['win'] = None; st['running'] = False
         if params[10] >= 0.5: st['pend'] = []
@@ -178,8 +185,8 @@ def simulate(quant=None):
                 if typ == 'on':
                     held[:] = [h for h in held if h[0] != key]; held.append((key, order[0], vel)); order[0] += 1
                     if not st['running'] and st['win'] is None:
-                        st['g0'] = t
-                        st['win'] = t + F(params[11]) / 1000 * tempo(t) / 60
+                        st['g0'] = start_point(t)
+                        st['win'] = max(st['g0'], t + F(params[11]) / 1000 * tempo(t) / 60)
                 else:
                     held[:] = [h for h in held if h[0] != key]
                     if not held:

@@ -92,7 +92,9 @@ static void run(const clap_plugin_t *p, double tempo, const sev *ev, int nev, do
     clap_audio_buffer_t ob = { ch, NULL, 2, 0, 0 };
     clap_event_transport_t tr; memset(&tr, 0, sizeof tr);
     tr.header.size = sizeof tr; tr.header.type = CLAP_EVENT_TRANSPORT;
-    tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE; tr.tempo = tempo;
+    tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE |
+               CLAP_TRANSPORT_HAS_TIME_SIGNATURE; tr.tempo = tempo;
+    tr.tsig_num = 4; tr.tsig_denom = 4;                  /* такт 4/4, начало такта — как в Live (bar_start) */
     clap_process_t pr; memset(&pr, 0, sizeof pr);
     pr.transport = &tr; pr.audio_outputs = &ob; pr.audio_outputs_count = 1;
     pr.in_events = &in_ev; pr.out_events = &out_ev; pr.steady_time = -1;
@@ -113,6 +115,7 @@ static void run(const clap_plugin_t *p, double tempo, const sev *ev, int nev, do
         }
         pr.frames_count = bs;
         tr.song_pos_beats = (clap_beattime)llround(at * tempo / 60.0 / SR * CLAP_BEATTIME_FACTOR);
+        tr.bar_start = (clap_beattime)(floor((double)tr.song_pos_beats / CLAP_BEATTIME_FACTOR / 4) * 4 * CLAP_BEATTIME_FACTOR);
         p->process(p, &pr);
     }
 }
@@ -190,9 +193,10 @@ int main(int argc, char **argv)
     const clap_plugin_state_t *st = p->get_extension(p, CLAP_EXT_STATE);
     const clap_plugin_note_ports_t *np = p->get_extension(p, CLAP_EXT_NOTE_PORTS);
     CHECK(pa && st && np, "нет params/state/note-ports");
-    /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot; этап 5: 15-18 — Swing, Hum T, Hum V, Follow */
-    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18 };
-    enum { NP = 10 };
+    /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot; этап 5: 15-18 — Swing, Hum T, Hum V, Follow;
+     * этап 6: 19 — Start */
+    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 };
+    enum { NP = 11 };
     CHECK(pa->count(p) == NP, "параметров %u, ждали %d", pa->count(p), NP);
     for (uint32_t i = 0; i < pa->count(p) && i < NP; ++i) {
         clap_param_info_t inf; pa->get_info(p, i, &inf);
@@ -260,6 +264,45 @@ int main(int argc, char **argv)
                 }
                 CHECK(same && worst <= 1, "%s: против блока 1: порядок %s, худшее %lld", what, same ? "тот же" : "ДРУГОЙ", worst);
             }
+        }
+    }
+
+    /* этап 6: Start — список из 5; 1/4 и BAR по сетке транспорта, блоки разных размеров. 120 BPM: доля 24000.
+     * 1/4: аккорд на 0.875 (1/32 до доли) — удары 1.0, 1.5, 2.0; на 3.0625 (1/64 после доли) — сразу, потом 3.5.
+     * BAR: аккорд на 5.0 (доля 2 такта 2) — ждёт такта 3 (8.0). */
+    printf("Start 1/4 и BAR, блоки 1/64/256/4096\n");
+    {
+        clap_param_info_t inf; pa->get_info(p, 10, &inf);
+        CHECK(inf.id == 19 && inf.min_value == 0 && inf.max_value == 4 && inf.default_value == 0 && (inf.flags & CLAP_PARAM_IS_ENUM),
+              "Start: список 0..4, по умолчанию KEY, флаги %x", inf.flags);
+        pa->value_to_text(p, 19, 3, txt, sizeof txt); CHECK(!strcmp(txt, "1/4"), "текст Start 3: %s", txt);
+        sev es[48]; int ns = 0;
+        es[ns++] = (sev){ 0, 2, 19, 3 };
+        ns = chord(es, ns, 0.875, 2.2, 0.8);
+        ns = chord(es, ns, 3.0625, 3.7, 0.8);
+        es[ns++] = (sev){ 4.5, 2, 19, 4 };
+        ns = chord(es, ns, 5.0, 8.7, 0.8);
+        static const long long want[] = { 24000, 36000, 48000, 73500, 84000, 192000, 204000 };
+        static rec rs[16384]; int nrs = 0;
+        static const uint32_t sz[] = { 1, 64, 256, 4096 };
+        for (int v = 0; v < 4; ++v) {
+            const clap_plugin_t *q = make();
+            run(q, 120, es, ns, 10, sz[v]);
+            kill(q);
+            char what[40]; snprintf(what, sizeof what, "Start блок %u", sz[v]);
+            long long st[32]; int nst = 0, k = 0;      /* начало удара — каждая пятая note-on */
+            for (int i = 0; i < g_nrec && nst < 32; ++i) if (g_rec[i].on && k++ % 5 == 0) st[nst++] = g_rec[i].t;
+            CHECK(nst == 7, "%s: ударов %d, ждали 7", what, nst);
+            for (int i = 0; i < nst && i < 7; ++i)
+                CHECK(llabs(st[i] - want[i]) <= 1, "%s: удар %d в %lld, ждали %lld", what, i, st[i], want[i]);
+            check_pairs(what);
+            if (v == 0) { nrs = g_nrec; memcpy(rs, g_rec, sizeof(rec) * g_nrec); continue; }
+            bool same = nrs == g_nrec; long long worst = 0;
+            for (int i = 0; same && i < g_nrec; ++i) {
+                if (rs[i].on != g_rec[i].on || rs[i].key != g_rec[i].key) same = false;
+                if (llabs(rs[i].t - g_rec[i].t) > worst) worst = llabs(rs[i].t - g_rec[i].t);
+            }
+            CHECK(same && worst <= 1, "%s: против блока 1: порядок %s, худшее %lld", what, same ? "тот же" : "ДРУГОЙ", worst);
         }
     }
 

@@ -5,10 +5,12 @@ void clock_reset(strum_clock *c, double sample_rate)
 {
     c->beat = 0; c->tempo = 120; c->sample_rate = sample_rate > 0 ? sample_rate : 48000;
     c->frames = 0; c->started = false; c->had_pos = false; c->pos = 0;
+    c->bar_start = 0; c->bar_len = 4;
     c->last_delta = 0; c->last_expected = 0; c->last_jump = false;
 }
 
-double clock_block(strum_clock *c, uint32_t frames, double tempo, bool has_pos, double pos)
+double clock_block(strum_clock *c, uint32_t frames, double tempo, bool has_pos, double pos,
+                   double bar_start, double bar_len)
 {
     if (c->started) {
         double expected = c->frames * c->tempo / 60.0 / c->sample_rate;   /* по темпу прошлого блока */
@@ -33,7 +35,15 @@ double clock_block(strum_clock *c, uint32_t frames, double tempo, bool has_pos, 
     if (tempo > 1.0 && tempo < 10000.0) c->tempo = tempo;
     c->had_pos = has_pos;
     c->pos = pos;
+    c->bar_start = bar_start;
+    c->bar_len = bar_len > 0 ? bar_len : 4;
     return c->beat;
+}
+
+strum_grid clock_grid(const strum_clock *c)
+{
+    strum_grid g = { c->had_pos, c->pos, c->bar_start, c->bar_len };
+    return g;
 }
 
 double clock_samples_per_beat(const strum_clock *c) { return c->sample_rate * 60.0 / c->tempo; }

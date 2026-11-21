@@ -143,13 +143,28 @@ static void advance(strum *s, uint32_t x)
 
 /* ---------- входные события ---------- */
 
+/* Start (этап 6): точка сетки первого шага для нажатия в beat. Одно правило: ближайшая точка сетки Start (от начала
+ * такта транспорта), но опоздание прощается не больше 1/32 ноты; иначе — следующая точка. KEY или без
+ * транспорта — само нажатие. */
+static double start_point(const strum *s, double beat)
+{
+    static const double k_grid[STRUM_START_ITEMS] = { 0, 0.25, 0.5, 1.0, 0 };
+    int item = (int)param(s, STRUM_I_START);
+    double g = item == STRUM_START_BAR ? s->grid.bar_len : k_grid[item];
+    if (!s->grid.ok || !(g > 0)) return beat;
+    double song = s->grid.song + (beat - s->blk_beat);  /* позиция транспорта нажатия */
+    double late = song - (s->grid.bar_start + floor((song - s->grid.bar_start) / g) * g);   /* после прошлой точки */
+    return late <= STRUM_LATE_FORGIVE && late <= g - late ? beat - late : beat - late + g;
+}
+
 static void note_on(strum *s, double beat, int ch, int key, float vel)
 {
     chord_press(&s->chord, ch, key, vel);
     if (!s->running && !s->win_open) {                  /* окно открывается, только когда цикл стоит */
         s->win_open = true;
-        s->g0 = beat;
-        s->win_close = beat + param(s, STRUM_I_CHORD_WINDOW) / 1000.0 * s->tempo / 60.0;
+        s->g0 = start_point(s, beat);
+        /* первый удар: в точке сетки, но не раньше конца окна аккорда (опоздание прощено — сразу, плюс окно) */
+        s->win_close = fmax(s->g0, beat + param(s, STRUM_I_CHORD_WINDOW) / 1000.0 * s->tempo / 60.0);
     }
 }
 
