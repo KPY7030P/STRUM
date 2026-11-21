@@ -190,10 +190,11 @@ int main(int argc, char **argv)
     const clap_plugin_state_t *st = p->get_extension(p, CLAP_EXT_STATE);
     const clap_plugin_note_ports_t *np = p->get_extension(p, CLAP_EXT_NOTE_PORTS);
     CHECK(pa && st && np, "нет params/state/note-ports");
-    /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot */
-    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14 };
-    CHECK(pa->count(p) == 6, "параметров %u, ждали 6", pa->count(p));
-    for (uint32_t i = 0; i < pa->count(p) && i < 6; ++i) {
+    /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot; этап 5: 15-18 — Swing, Hum T, Hum V, Follow */
+    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18 };
+    enum { NP = 10 };
+    CHECK(pa->count(p) == NP, "параметров %u, ждали %d", pa->count(p), NP);
+    for (uint32_t i = 0; i < pa->count(p) && i < NP; ++i) {
         clap_param_info_t inf; pa->get_info(p, i, &inf);
         CHECK(inf.id == ids[i] && (inf.flags & CLAP_PARAM_IS_AUTOMATABLE), "параметр %u: id %u, флаги %x", i, inf.id, inf.flags);
         double v; pa->get_value(p, inf.id, &v);
@@ -210,6 +211,57 @@ int main(int argc, char **argv)
     { clap_param_info_t inf; pa->get_info(p, 5, &inf);
       CHECK(inf.min_value == 0 && inf.max_value == 7 && (inf.flags & CLAP_PARAM_IS_ENUM), "Slot: список 0..7, флаги %x", inf.flags);
       pa->value_to_text(p, 14, 7, txt, sizeof txt); CHECK(!strcmp(txt, "8"), "текст Slot 7: %s", txt); }
+    { static const double mx[4] = { 100, 30, 40, 100 };
+      for (int i = 0; i < 4; ++i) {
+          clap_param_info_t inf; pa->get_info(p, 6 + i, &inf);
+          CHECK(inf.min_value == 0 && inf.max_value == mx[i] && !(inf.flags & CLAP_PARAM_IS_STEPPED),
+                "%s: %g..%g, флаги %x", inf.name, inf.min_value, inf.max_value, inf.flags);
+      }
+      pa->value_to_text(p, 15, 50, txt, sizeof txt); CHECK(!strcmp(txt, "50 %"), "текст Swing 50: %s", txt);
+      pa->value_to_text(p, 16, 12, txt, sizeof txt); CHECK(!strcmp(txt, "12.0 ms"), "текст Hum T 12: %s", txt); }
+
+    /* этап 5: Swing 100, Follow 100, Hum T 20, Hum V 30 событиями параметров; 6 нот разной силы, 1/8, 120 BPM —
+     * блоки разных размеров дают тот же выход (humanize — от зерна ядра, не от блоков) */
+    printf("swing, follow, humanize: блоки 1/64/256/4096\n");
+    {
+        static const int C6[] = { 40, 45, 50, 55, 59, 64 };
+        static const double V[6] = { 1.0, 0.9, 0.8, 0.7, 0.6, 0.5 };
+        for (int hum = 0; hum < 2; ++hum) {
+            sev e6[32]; int n6 = 0;
+            e6[n6++] = (sev){ 0, 2, 1, 3 }; e6[n6++] = (sev){ 0, 2, 15, 100 }; e6[n6++] = (sev){ 0, 2, 18, 100 };
+            if (hum) { e6[n6++] = (sev){ 0, 2, 16, 20 }; e6[n6++] = (sev){ 0, 2, 17, 30 }; e6[n6++] = (sev){ 0, 2, 12, 0.5 }; }
+            for (int i = 0; i < 6; ++i) e6[n6++] = (sev){ 0, 0, C6[i], V[i] };
+            for (int i = 0; i < 6; ++i) e6[n6++] = (sev){ 2, 1, C6[i], 0 };
+            static rec r6[16384]; int nr6 = 0;
+            static const uint32_t sz[] = { 1, 64, 256, 4096 };
+            for (int v = 0; v < 4; ++v) {
+                const clap_plugin_t *q = make();
+                run(q, 120, e6, n6, 4, sz[v]);
+                kill(q);
+                char what[48]; snprintf(what, sizeof what, "%s блок %u", hum ? "humanize" : "swing+follow", sz[v]);
+                CHECK(ons_in(120, 0, 4) == 48, "%s: note-on %d, ждали 48", what, ons_in(120, 0, 4));
+                if (!hum) {
+                    /* удар вверх шага 1: на 0.25 + 0.25/3 доли (8000 сэмплов), первая струна — 64
+                     * с силой 108 · 0.5 = 54; удар вниз шага 2 — ровно на сетке (0.5), первая струна 40 с силой 100 */
+                    int up = -1, dn = -1;
+                    for (int i = 0; i < g_nrec; ++i) {
+                        if (g_rec[i].on && g_rec[i].key == 64 && llabs(g_rec[i].t - 8000) <= 1) up = i;
+                        if (g_rec[i].on && g_rec[i].key == 40 && llabs(g_rec[i].t - 12000) <= 1) dn = i;
+                    }
+                    CHECK(up >= 0 && (int)floor(g_rec[up].vel * 127 + 0.5) == 54, "%s: удар вверх с оттяжкой не на 8000 / не 54", what);
+                    CHECK(dn >= 0 && (int)floor(g_rec[dn].vel * 127 + 0.5) == 100, "%s: удар вниз не на сетке 12000 / не 100", what);
+                }
+                check_pairs(what);
+                if (v == 0) { nr6 = g_nrec; memcpy(r6, g_rec, sizeof(rec) * g_nrec); continue; }
+                bool same = nr6 == g_nrec; long long worst = 0;
+                for (int i = 0; same && i < g_nrec; ++i) {
+                    if (r6[i].on != g_rec[i].on || r6[i].key != g_rec[i].key || r6[i].vel != g_rec[i].vel) same = false;
+                    if (llabs(r6[i].t - g_rec[i].t) > worst) worst = llabs(r6[i].t - g_rec[i].t);
+                }
+                CHECK(same && worst <= 1, "%s: против блока 1: порядок %s, худшее %lld", what, same ? "тот же" : "ДРУГОЙ", worst);
+            }
+        }
+    }
 
     /* этап 4: слот 3 DUXUDUXU (глушение), 6 нот, 1/4, 120 BPM — блоки разных размеров */
     printf("слот 3 с глушением, блоки 1/64/256/4096\n");
@@ -371,6 +423,7 @@ int main(int argc, char **argv)
     in_n = 0;
     push_param(0, 1, 6); push_param(0, 11, 50); push_param(0, 10, 0); push_param(0, 12, 0.05); push_param(0, 13, 1);
     push_param(0, 14, 5);                                  /* Slot 6 */
+    push_param(0, 15, 100); push_param(0, 16, 30); push_param(0, 17, 40); push_param(0, 18, 55);
     push_param(0, 2, -100);                                /* id этапа 1: пропускается */
     pa->flush(p, &in_ev, &out_ev);
     clap_ostream_t os = { NULL, wr };
@@ -381,11 +434,12 @@ int main(int argc, char **argv)
     CHECK(st->load(q, &is), "load");
     CHECK(g_rescans == 1, "после load нет rescan");
     const clap_plugin_params_t *qa = q->get_extension(q, CLAP_EXT_PARAMS);
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < NP; ++i) {
         double a, b; pa->get_value(p, ids[i], &a); qa->get_value(q, ids[i], &b);
         CHECK(a == b, "id %u: сохранено %g, прочитано %g", ids[i], a, b);
     }
     { double cc; qa->get_value(q, 13, &cc); CHECK(cc == 1, "Chord Change после загрузки: %g", cc); }
+    { double f; qa->get_value(q, 18, &f); CHECK(f == 55, "Follow после загрузки: %g", f); }
     { double sl; qa->get_value(q, 14, &sl); qa->value_to_text(q, 14, sl, txt, sizeof txt);
       CHECK(!strcmp(txt, "6"), "Slot после загрузки: %s", txt); }
     /* круг состояния с банком: то, что прочитано, сохраняется байт в байт тем же */
@@ -406,8 +460,8 @@ int main(int argc, char **argv)
         for (int i = 0; i < 12; ++i) { uint32_t id = (uint32_t)(i + 1); memcpy(mem + 20 + i * 12, &id, 4); memcpy(mem + 24 + i * 12, &old[i], 8); }
         mlen = 20 + 12 * 12; mpos = 0;
         CHECK(st->load(q, &is), "состояние этапа 1 читается");
-        static const double want[6] = { 5, 0, 20, 3, 0, 0 };
-        for (int i = 0; i < 6; ++i) {
+        static const double want[NP] = { 5, 0, 20, 3, 0, 0, 0, 0, 0, 0 };
+        for (int i = 0; i < NP; ++i) {
             double v; qa->get_value(q, ids[i], &v);
             CHECK(v == want[i], "этап 1: id %u = %g, ждали %g", ids[i], v, want[i]);
         }

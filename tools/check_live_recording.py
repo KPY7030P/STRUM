@@ -10,10 +10,12 @@
 Читает записанное на дорожке «Запись выхода» и сверяет с тем, что должно было прозвучать по сценарию
 (tools/live_scenario.py). Ожидаемое считает своя короткая копия поведения STRUM на Python (независимо от
 кода плагина): рисунки слотов (вниз, вверх, глушение, пауза, часть струн), кривая TIME + SHAPE, сила
-START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»).
+START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»), swing, follow.
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
 допуск — один блок Live (--block, сэмплов), если ступень была за блок до ноты или раньше её на этом блоке.
+Humanize случаен: при Hum T / Hum V нота должна лечь в ±Hum T от своего места и ±Hum V по силе (1..127), длина —
+Gate от её настоящего начала; точных моментов humanize разбор не проверяет.
 """
 import gzip, math, os, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
@@ -46,25 +48,31 @@ TOL_SAMPLES = 2
 
 # ---------- своя копия поведения STRUM ----------
 
-def mute_layout(st, n, tempo, lim):
-    """Глушение из n струн: через 1.5 мс, одна сила START; не дальше 0.95 · lim."""
-    return [(min(k * S.MUTE_SPREAD_MS / 1000.0 * float(tempo) / 60.0, 0.95 * float(lim)), math.floor(st[2] + 0.5))
+def vel_of(raw, fol):
+    """Сила струны: raw × follow, целое 0..127."""
+    return max(0, min(127, math.floor(raw * fol + 0.5)))
+
+
+def mute_layout(st, n, tempo, lim, fol):
+    """Глушение из n струн: через 1.5 мс, одна сила START; не дальше 0.95 · lim. fol[k] — множитель Follow."""
+    return [(min(k * S.MUTE_SPREAD_MS / 1000.0 * float(tempo) / 60.0, 0.95 * float(lim)), vel_of(st[2], fol[k]))
             for k in range(n)]
 
 
-def stroke_layout(st, n, tempo, lim):
-    """Удар из n струн: [(смещение в долях, сила)]. TIME · x^(2^(SHAPE/100)), x = k/(N−1); не дальше 0.95 · lim."""
+def stroke_layout(st, n, tempo, lim, fol):
+    """Удар из n струн: [(смещение в долях, сила)]. TIME · x^(2^(SHAPE/100)), x = k/(N−1); не дальше 0.95 · lim.
+    Сила (START + (END − START) · x) · fol[k]."""
     time_ms, shape, vs, ve = st
     out = []
     for k in range(n):
         x = k / (n - 1) if n > 1 else 0.0
         off = min(time_ms / 1000.0 * float(tempo) / 60.0 * x ** (2 ** (shape / 100.0)), 0.95 * float(lim))
-        out.append((off, math.floor(vs + (ve - vs) * x + 0.5)))
+        out.append((off, vel_of(vs + (ve - vs) * x, fol[k])))
     return out
 
 
 def simulate(quant=None):
-    """Ожидаемые ноты: список (момент note-on, высота, велосити 1..127, момент note-off).
+    """Ожидаемые ноты: список (момент note-on, высота, велосити 1..127, момент note-off, ±доли humanize, ±сила).
     quant — сэмплов на долю: вход квантуется в сэмпл, как это делает хост (режим --plugin)."""
     q = (lambda t: F(round(t * quant)) / quant) if quant else (lambda t: t)
     # темп на старте удара: мини-хост играет весь сценарий в S.TEMPO, Live — по карте темпа кусками по 1/4 доли
@@ -74,23 +82,24 @@ def simulate(quant=None):
     inputs = [(q(t),) + tuple(e) for t, *e in S.input_events()]
     times = sorted({t for t, *_ in inputs} | {t for t, *_ in changes})
 
-    held = []                   # [(key, order)] по порядку нажатия
+    held = []                   # [(key, order, vel)] по порядку нажатия
     order = [0]
     sounding = {}               # key → индекс в notes
     notes = []                  # [on, key, vel, off]
-    st = dict(running=False, next=None, no=0, win=None, g0=None, pend=[])
+    st = dict(running=False, next=None, grid=None, no=0, win=None, g0=None, pend=[])
 
     def step():
         return S.DIVISION_LOOP[int(params[1])] / 2
 
-    def note_on(t, key, vel, off):
+    def note_on(t, key, vel, off, ht, hv):
         if key in sounding:
             notes[sounding[key]][3] = t
         sounding[key] = len(notes)
-        notes.append([t, key, vel, off])
+        notes.append([t, key, vel, off, ht, hv])
 
-    def start(t, grid, no):     # шаг no рисунка текущего слота
-        chord = sorted(k for k, _ in held[-6:])
+    def start(t, grid, no):     # шаг no рисунка текущего слота; t = grid + оттяжка swing
+        chord = sorted(k for k, _, _ in held[-6:])
+        in_vel = {k: v for k, _, v in held}
         if not chord:
             st['running'] = False; return
         pat, strs = S.FACTORY[int(params[14])]
@@ -99,22 +108,29 @@ def simulate(quant=None):
         nxt = grid + s; adv = 1
         while nxt <= t: nxt += s; adv += 1
         st['running'] = True; st['no'] = no + adv
-        st['next'] = nxt
+        st['grid'] = nxt
+        # swing: нечётный шаг общего счётчика позже своей точки сетки на Swing · полупериод / 3
+        st['next'] = nxt + (F(params[15]) / 100 * s / 3 if (no + adv) % 2 else 0)
+        nxt = st['next']                            # предел разноса — от настоящего старта следующего удара
         if typ == '-': return                       # пауза: удара нет, сетка идёт
         lo, hi = 0, n
         if sel == 'L' and n > 3: hi = 3
         if sel == 'H' and n > 3: lo = n - 3
         part = chord[lo:hi]; m = len(part)
+        play = part[::-1] if typ == 'U' else part
+        f = params[18] / 100.0
+        fol = [1 - f + f * in_vel[k] / 127.0 for k in play]
         if typ == 'X':
-            lay = mute_layout(S.STROKE['X'], m, tempo(t), nxt - t); gate = S.MUTE_LEN_MS / 1000.0 * float(tempo(t)) / 60.0
+            lay = mute_layout(S.STROKE['X'], m, tempo(t), nxt - t, fol); gate = S.MUTE_LEN_MS / 1000.0 * float(tempo(t)) / 60.0
         else:
-            lay = stroke_layout(S.STROKE[typ], m, tempo(t), nxt - t); gate = params[12] * float(s)
+            lay = stroke_layout(S.STROKE[typ], m, tempo(t), nxt - t, fol); gate = params[12] * float(s)
+        ht = params[16] / 1000.0 * float(tempo(t)) / 60.0      # ±Hum T в долях
         st['pend'] = []
-        for k, (off, vel) in enumerate(lay):
-            key = part[m - 1 - k] if typ == 'U' else part[k]
+        for key, (off, vel) in zip(play, lay):
             if vel <= 0: continue
             on = float(t) + off
-            st['pend'].append((on, key, vel, on + gate))
+            st['pend'].append((on, key, vel, on + gate, ht, params[17]))
+        st['pend'].sort(key=lambda p: p[0])
 
     def stop_all():
         st['win'] = None; st['running'] = False
@@ -139,17 +155,16 @@ def simulate(quant=None):
                 w = st['win']; st['win'] = None
                 if held: start(w, st['g0'], 0)
             elif kind == 2:
-                start(st['next'], st['next'], st['no'])
+                start(st['next'], st['grid'], st['no'])
             else:
-                on, key, vel, off = st['pend'].pop(0)
-                note_on(on, key, vel, off)
+                note_on(*st['pend'].pop(0))
 
     for t in times + [S.bar(S.LAST_BAR + 3)]:
         advance(t)
         for ct, pid, v in changes:
             if ct == t: params[pid] = v
         evs = [e for e in inputs if e[0] == t]
-        held_before = {k for k, _ in held}
+        held_before = {k for k, _, _ in held}
         offs1 = [e for e in evs if e[1] == 'off' and e[2] in held_before]
         ons = [e for e in evs if e[1] == 'on']
         offs2 = [e for e in evs if e[1] == 'off' and e[2] not in held_before]
@@ -157,7 +172,7 @@ def simulate(quant=None):
         for group in (offs1, ons, offs2):
             for _, typ, key, vel in group:
                 if typ == 'on':
-                    held[:] = [h for h in held if h[0] != key]; held.append((key, order[0])); order[0] += 1
+                    held[:] = [h for h in held if h[0] != key]; held.append((key, order[0], vel)); order[0] += 1
                     if not st['running'] and st['win'] is None:
                         st['g0'] = t
                         st['win'] = t + F(params[11]) / 1000 * tempo(t) / 60
@@ -168,7 +183,7 @@ def simulate(quant=None):
                         else: stop_all()
         if released and not held:
             stop_all()
-    return [(float(a), k, v, float(b)) for a, k, v, b in notes]
+    return [(float(a), k, v, float(b), ht, hv) for a, k, v, b, ht, hv in notes]
 
 
 # ---------- запись из .als ----------
@@ -231,7 +246,7 @@ def main():
         # против той же формулы с тем же округлением, что в плагине: вход квантован, выход — ceil; допуск 1 сэмпл
         spb_q = F(int(SR) * 60, S.TEMPO)
         ce = lambda t: math.ceil(t * spb) / spb
-        exp = [(ce(a), k, v, ce(b)) for a, k, v, b in simulate(spb_q)]
+        exp = [(ce(a), k, v, ce(b), ht, hv) for a, k, v, b, ht, hv in simulate(spb_q)]
         tol_samples = 1
     else:
         exp = simulate()                                  # против идеальных долей клипа
@@ -260,11 +275,12 @@ def main():
         exp = [e for e in exp if e[0] >= r0 - tol]
     used = [False] * len(rec)
     bad_by_bar = {}
+    hum_bar = {}                                        # такт → [нот с Hum T, сдвинуто, нот с Hum V, другая сила]
     worst = 0.0
-    for on, key, vel, off in exp:
+    for on, key, vel, off, ht, hv in exp:
         best = None
         for i, (t, k, d, v) in enumerate(rec):
-            if not used[i] and k == key and abs(t - on) <= tol_at(on) and (best is None or abs(t - on) < abs(rec[best][0] - on)):
+            if not used[i] and k == key and abs(t - on) <= tol_at(on) + ht and (best is None or abs(t - on) < abs(rec[best][0] - on)):
                 best = i
         b = int(on // 4) + 1
         if best is None:
@@ -272,16 +288,34 @@ def main():
             continue
         used[best] = True
         t, k, d, v = rec[best]
-        err_on, err_off = abs(t - on), abs(t + d - off)
-        worst = max(worst, err_on * spb_at(on), err_off * spb_at(off))
+        if ht or hv:
+            # humanize: границы, не точные моменты. Длина — Gate от настоящего начала, но не дальше следующей
+            # записанной ноты той же высоты (повтор высоты обрывает прошлую, а humanize двигает обе)
+            gate = off - on
+            nxt = min((r[0] for r in rec if r[1] == key and r[0] > t + 1e-9), default=None)
+            if nxt is not None and nxt - t < gate: gate = nxt - t
+            err_off = abs(d - gate)
+            h = hum_bar.setdefault(b, [0, 0, 0, 0])
+            if ht: h[0] += 1; h[1] += abs(t - on) > tol_at(on)
+            if hv: h[2] += 1; h[3] += int(round(v)) != vel
+        else:
+            err_on, err_off = abs(t - on), abs(t + d - off)
+            worst = max(worst, err_on * spb_at(on), err_off * spb_at(off))
         probs = []
         if err_off > tol_at(off): probs.append(f'длина {d:.4f}, ждали {off - on:.4f}')
-        if int(round(v)) != vel: probs.append(f'велосити {v:.0f}, ждали {vel}')
+        got = int(round(v))
+        if (abs(got - vel) > hv or not 1 <= got <= 127) if hv else got != vel:
+            probs.append(f'велосити {got}, ждали {vel}' + (f' ±{hv:g}' if hv else ''))
         if probs:
             bad_by_bar.setdefault(b, []).append(f'нота {key} на {on % 4 + 1:.4f}: ' + ', '.join(probs))
         if VERBOSE:
-            print(f'  такт {b:2d} доля {on % 4 + 1:7.4f} key {key:3d} vel {vel:3d}: '
+            print(f'  такт {b:2d} доля {on % 4 + 1:7.4f} key {key:3d} vel {vel:3d} (got {v:3.0f}): '
                   f'{(t - on) * spb_at(on):+.2f} / {(t + d - off) * spb_at(off):+.2f} сэмпла')
+    # humanize должен действовать: больше половины нот такта сдвинуто (и с другой силой), как в core_test сц. 25 —
+    # иначе плагин без разброса прошёл бы разбор границами
+    for b, (nt, mt, nv, mv) in hum_bar.items():
+        if nt and mt * 2 <= nt: bad_by_bar.setdefault(b, []).append(f'Hum T не действует: сдвинуто {mt} нот из {nt}')
+        if nv and mv * 2 <= nv: bad_by_bar.setdefault(b, []).append(f'Hum V не действует: другая сила у {mv} нот из {nv}')
     extra = [rec[i] for i in range(len(rec)) if not used[i]]
     for t, k, d, v in extra:
         bad_by_bar.setdefault(int(t // 4) + 1, []).append(f'лишняя нота {k} на {t % 4 + 1:.4f} (длина {d:.4f})')
