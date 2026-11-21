@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STRUM: окно v4</title>
+<style>
+  body { margin: 0; background: #0b0a09; color: #c9c0b4; font: 14px/1.55 Consolas, "Courier New", monospace; }
+  main { max-width: 1160px; margin: 0 auto; padding: 20px 16px 80px; }
+  h1 { color: #ece4d8; font-size: 22px; margin: 4px 0 8px; }
+  h2 { color: #ece4d8; font-size: 18px; border-top: 1px solid #3a3530; padding-top: 16px; margin-top: 28px; }
+  p, li { max-width: 980px; }
+  p { margin: 6px 0; }
+  code, b { color: #ece4d8; }
+  canvas { display: block; image-rendering: pixelated; outline: 1px solid #2a2622; cursor: default; }
+  .lbl { color: #8a8178; font-size: 12px; margin-left: 6px; }
+  .bar { background: #0b0a09; border-bottom: 1px solid #2a2622; padding: 6px 0; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .sticky { position: sticky; top: 0; z-index: 2; }
+  button { font: 13px Consolas, monospace; background: #201d1a; color: #ece4d8; border: 1px solid #4a443d; padding: 3px 9px; cursor: pointer; }
+  button:hover { border-color: #ece4d8; }
+  button.on { background: #ece4d8; color: #121110; }
+  button.go { border-color: #f0a040; }
+  .wrap { overflow-x: auto; margin-top: 12px; }
+  ul { padding-left: 20px; }
+</style>
+</head>
+<body>
+<main>
+<h1>STRUM: окно v4</h1>
+<p>Продолжение v3. Настройки теперь у каждого удара свои: щёлкни удар (на ленте или значок над ней) и правь его.
+Рисунок боя целиком хранится в одном из 8 слотов, слоты переключаются автоматизацией по ходу песни и сохраняются
+банком. Кнопки над окном — пульт макета, в плагине их нет.</p>
+<div class="sticky">
+<div class="bar">
+  <button id="bPlay" class="go">▶ 2 цикла</button>
+  <button id="bBars" class="go">▶ 2 такта</button>
+  <button id="bShort" class="go">▶ короткая нота</button>
+  <button id="bStop">■</button>
+  <span class="lbl">вход:</span>
+  <button data-in="E6" class="on">E, 6 нот</button>
+  <button data-in="C4">C, 4 ноты</button>
+  <button data-in="Am">Am, 5 нот</button>
+  <button data-in="N48">нота C2</button>
+  <button data-in="N45">нота A1</button>
+  <button data-in="none">пусто</button>
+</div>
+<div class="bar">
+  <span class="lbl">кривая:</span><button data-cf="NEW" class="on">новая</button><button data-cf="MAX">как в Max</button>
+  <span class="lbl">темп:</span><button data-bpm="90">90</button><button data-bpm="120" class="on">120</button><button data-bpm="160">160</button>
+  <span class="lbl">имена нот:</span><button data-nm="1" class="on">мигают</button><button data-nm="0">спокойные</button>
+  <span class="lbl">нажатие:</span><button data-iv="50">50</button><button data-iv="100" class="on">100</button><button data-iv="127">127</button>
+  <span class="lbl">столбики:</span><button data-bar="B" class="on">от струны</button><button data-bar="C">по центру</button>
+  <span class="lbl">разброс:</span><button data-hum="W" class="on">ширина</button><button data-hum="L">полоска</button>
+  <span class="lbl">звук:</span><button data-snd="1" class="on">вкл</button><button data-snd="0">выкл</button>
+  <span class="lbl">громкость:</span><input id="vol" type="range" min="0" max="100" value="50">
+  <button id="bZoom" class="on">×2</button>
+</div>
+</div>
+
+<div class="wrap"><canvas id="cv"></canvas></div>
+
+<h2>Как пользоваться</h2>
+<ul>
+  <li><b>Удар выбирается кликом</b> по ленте или по значку над ней. Повторный клик по значку меняет тип: вниз, вверх,
+    глушение (X), пауза (точка). Число справа над лентой — сколько шагов в рисунке текущего слота; <b>+</b> и <b>−</b> под ним добавляют и убирают шаг (до 16).</li>
+  <li><b>STROKE</b> — настройки выбранного удара: TIME (сколько мс медиатор идёт по струнам), SHAPE (разгон или
+    замедление руки), START и END (сила первой и последней струны, между ними ровно), STR (по каким струнам: все,
+    нижние три, верхние три), LINK.</li>
+  <li><b>LINK вкл</b> (по умолчанию): правка одного удара вниз сдвигает все удары вниз на столько же (разница между ними сохраняется), удара вверх — все вверх. Это
+    прежний простой режим: две настройки на весь бой. LINK выкл — каждый удар свой.</li>
+  <li><b>Лента</b> одна: высота столбика — сила ноты (стоит на струне или по центру — кнопки «столбики» сверху).
+    Тянешь удар за первую струну вверх-вниз — START, за последнюю — END, между ними: вверх-вниз — SHAPE,
+    влево-вправо — TIME. HUM T показывается шириной столбика (или полоской над ним — кнопки «разброс»).</li>
+  <li><b>Слоты 1–8</b> в шапке: в каждом свой рисунок боя со всеми настройками ударов. Клик — выбрать (это один
+    параметр, его можно автоматизировать в Live). Ctrl+клик — скопировать текущий слот сюда. Значки дискеты и папки —
+    сохранить и загрузить банк из 8 слотов файлом.</li>
+  <li><b>X в шапке</b> — Release Stops (как крестик в Max). Вкладки идут от общего к частному: <b>CHORD</b> — генератор аккордов, <b>STROKE</b> — выбранный удар, <b>FEEL</b> — тонкая настройка: swing, живой разброс, старт с сетки,
+    Gate, окно аккорда, FOLLOW (насколько сила нажатия клавиши влияет на громкость боя).</li>
+</ul>
+</main>
+
+<script>
+"use strict";
+// ---------- 5x7 bitmap font, ASCII 32..95 ----------
+const FONT = ("0000000000 00005F0000 0007000700 147F147F14 242A7F2A12 2313086462 3649562050 0008070300 001C224100 0041221C00 " +
+ "2A1C7F1C2A 08083E0808 0080703000 0808080808 0000606000 2010080402 3E5149453E 00427F4000 7249494946 2141494D33 " +
+ "1814127F10 2745454539 3C4A494931 4121110907 3649494936 464949291E 0000140000 0040340000 0008142241 1414141414 " +
+ "0041221408 0201590906 3E415D594E 7C1211127C 7F49494936 3E41414122 7F4141413E 7F49494941 7F09090901 3E41415173 " +
+ "7F0808087F 00417F4100 2040413F01 7F08142241 7F40404040 7F021C027F 7F0408107F 3E4141413E 7F09090906 3E4151215E " +
+ "7F09192946 2649494932 03017F0103 3F4040403F 1F2040201F 3F4038403F 6314081463 0304780403 6159494D43 007F414141 " +
+ "0204081020 004141417F 0402010204 4040404040").split(" ");
+const C = {
+  bg: "#121110", lane: "#161412", cell: "#201D1A", line: "#2A2622", rim: "#4A443D", str: "#6B5F50",
+  dim: "#5C554D", label: "#9A9086", head: "#8A8178", last: "#7A7168", text: "#ECE4D8", lit: "#F2E6D0",
+  edit: "#0C0B0A", err: "#E05040", calm: "#A89C8E",
+};
+const DIR = {
+  D: { hi: "#F0A040", mid: "#B07830", dk: "#5A3C18", name: "DOWN" },
+  U: { hi: "#50B8D8", mid: "#3A88A0", dk: "#1D4A5A", name: "UP" },
+  X: { hi: "#D8CCBC", mid: "#8A8178", dk: "#3A3530", name: "MUTE" },
+  "-": { hi: "#5C554D", mid: "#4A443D", dk: "#2A2622", name: "REST" },
+};
+let g, Z = 2;
+function R(x, y, w, h, c) { if (w <= 0 || h <= 0) return; g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+function B(x, y, w, h, c) { R(x, y, w, 1, c); R(x, y + h - 1, w, 1, c); R(x, y, 1, h, c); R(x + w - 1, y, 1, h, c); }
+function T(s, x, y, c = C.text, z = 2) {
+  g.fillStyle = c; s = String(s);
+  for (let i = 0; i < s.length; i++) {
+    const hex = FONT[s.charCodeAt(i) - 32]; if (!hex) continue; const cx = x + i * 6 * z;
+    for (let col = 0; col < 5; col++) { const bits = parseInt(hex.substr(col * 2, 2), 16); for (let row = 0; row < 8; row++) if (bits >> row & 1) g.fillRect(cx + col * z, y + row * z, z, z); }
+  }
+}
+const TW = (s, z = 2) => String(s).length * 6 * z - z;
+const TR = (s, right, y, c, z = 2) => T(s, right - TW(s, z), y, c, z);
+const TC = (s, x, w, y, c, z = 2) => T(s, x + Math.floor((w - TW(s, z)) / 2), y, c, z);
+function arrow(x, y, down, c) { for (let r = 0; r < 5; r++) { const w = 9 - 2 * r; R(x + r, down ? y + r : y + 4 - r, w, 1, c); } }
+function arrowSmall(x, y, c) { for (let r = 0; r < 4; r++) R(x + r, y + r, 7 - 2 * r, 1, c); }
+function cross(x, y, s, c) { for (let i = -s; i <= s; i++) { R(x + i, y + i, 1, 1, c); R(x + i, y - i, 1, 1, c); } }
+function mix(a, b, t) {
+  const p = s => [1, 3, 5].map(i => parseInt(s.substr(i, 2), 16)), A = p(a), Bc = p(b);
+  return "#" + A.map((v, i) => Math.round(v + (Bc[i] - v) * t).toString(16).padStart(2, "0")).join("");
+}
+// small pixel icons, 12x12
+function icon(name, x, y, c) {
+  if (name === "wave") { [[0, 8], [2, 6], [4, 4], [6, 3], [8, 3], [10, 2]].forEach(([dx, dy], i, a) => { if (i) { const [px, py] = a[i - 1]; R(x + px, y + py, 2, 1, c); } R(x + dx, y + dy, 2, 2, c); }); R(x, y + 11, 12, 1, c); }
+  if (name === "bars") { [4, 7, 10, 6].forEach((h, i) => R(x + i * 3, y + 12 - h, 2, h, c)); }
+  if (name === "disk") { B(x, y, 12, 12, c); R(x + 3, y, 6, 4, c); R(x + 3, y + 7, 6, 4, c); }
+  if (name === "open") { R(x, y + 2, 5, 1, c); B(x, y + 3, 12, 9, c); R(x + 5, y + 3, 7, 1, c); }
+}
+
+// ---------- model ----------
+const DIVS = [["1/1", 1920], ["1/2", 960], ["1/4", 480], ["1/8", 240], ["1/16", 120], ["1/4T", 320], ["1/8T", 160]];
+const CTYPES = [["MAJ", [0, 4, 7]], ["MIN", [0, 3, 7]], ["7", [0, 4, 7, 10]], ["MAJ7", [0, 4, 7, 11]], ["MIN7", [0, 3, 7, 10]],
+  ["SUS2", [0, 2, 7]], ["SUS4", [0, 5, 7]], ["DIM", [0, 3, 6]], ["AUG", [0, 4, 8]], ["ADD9", [0, 4, 7, 14]], ["5", [0, 7]]];
+const SCALES = [["MAJ", [0, 2, 4, 5, 7, 9, 11]], ["MIN", [0, 2, 3, 5, 7, 8, 10]]];
+const PC = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const TYPES = ["D", "U", "X", "-"];
+const STEPDEF = { D: { time: 45, shape: 20, vs: 100, ve: 81 }, U: { time: 30, shape: 0, vs: 108, ve: 96 },
+  X: { time: 6, shape: 0, vs: 70, ve: 60 }, "-": { time: 0, shape: 0, vs: 0, ve: 0 } };
+const mkStep = t => Object.assign({ t, str: 0 }, STEPDEF[t]);
+const mkPat = s => s.split("").map(mkStep);
+const S = { div: 2, rel: true, edit: null, drag: null, tab: 1, menu: false, play: null, sel: 0, bar: "B", hum: "W", link: true,
+  bpm: 120, cf: "NEW", nm: true, inVel: 100, snd: true, input: [40, 47, 52, 56, 59, 64], slot: 0, msg: "", msgT: 0,
+  slots: ["DU", "D-DU-UDU", "DUXUDUXU", "-U-U-U-U", "DDUDDUDU", "D-DUXUDUD-DUXUDU", "DU", "DU"].map(mkPat) };
+const steps = () => S.slots[S.slot];
+// global (host) parameters
+const P = {
+  // per-step fields (stored in the pattern, not host parameters)
+  time: { min: 0, max: 200, def: 45, ppx: 1, step: 1, lbl: "TIME", unit: "MS", f: "time" },
+  shape: { min: -100, max: 100, def: 0, ppx: 1, step: 1, lbl: "SHAPE", f: "shape" },
+  vs: { min: 0, max: 127, def: 100, ppx: 0.5, step: 1, lbl: "START", f: "vs" },
+  ve: { min: 0, max: 127, def: 81, ppx: 0.5, step: 1, lbl: "END", f: "ve" },
+  str: { list: ["ALL", "LOW", "HIGH"], def: 0, lbl: "STR", f: "str" },
+  link: { list: ["OFF", "ON"], def: 1, lbl: "LINK" },
+  // feel
+  swing: { min: 0, max: 100, def: 0, ppx: 0.5, step: 5, lbl: "SWING", unit: "%" },
+  hzt: { min: 0, max: 30, def: 0, ppx: 0.2, step: 1, lbl: "HUM T", unit: "MS" },
+  hzv: { min: 0, max: 40, def: 0, ppx: 0.3, step: 1, lbl: "HUM V" },
+  qnt: { list: ["KEY", "1/16", "1/8", "1/4", "BAR"], def: 0, lbl: "START" },
+  gate: { min: 0.05, max: 4, def: 1, ppx: 0.01, step: 0.05, lbl: "GATE", dec: 2 },
+  win: { min: 0, max: 50, def: 0, ppx: 0.5, step: 1, lbl: "WIN", unit: "MS" },
+  vfol: { min: 0, max: 100, def: 0, ppx: 0.5, step: 5, lbl: "FOLLOW", unit: "%" },
+  // chord
+  gmode: { list: ["OFF", "TYPE", "SCALE"], def: 0, lbl: "MODE" },
+  gtype: { list: CTYPES.map(c => c[0]), def: 0, lbl: "TYPE" },
+  gkey: { list: PC, def: 0, lbl: "KEY" },
+  gscale: { list: SCALES.map(s => s[0]), def: 0, lbl: "SCALE" },
+  gvoice: { list: ["GTR", "PIANO"], def: 0, lbl: "VOICE" },
+};
+const NAMES = { time: "STROKE TIME", shape: "STROKE SHAPE", vs: "VELOCITY START", ve: "VELOCITY END", str: "STRINGS",
+  link: "LINK SAME STROKES", swing: "SWING", hzt: "HUMANIZE TIME", hzv: "HUMANIZE VELOCITY", qnt: "START ON",
+  gate: "GATE", win: "CHORD WINDOW", vfol: "VELOCITY FOLLOW", gmode: "CHORD MODE", gtype: "CHORD TYPE", gkey: "KEY",
+  gscale: "SCALE", gvoice: "VOICING" };
+for (const k in P) if (!P[k].f && k !== "link") S[k] = P[k].def;
+const isList = k => !!P[k].list;
+function val(k) { const p = P[k]; if (p.f) return steps()[S.sel][p.f]; if (k === "link") return S.link ? 1 : 0; return S[k]; }
+function clampV(k, v) {
+  const p = P[k];
+  if (p.list) return ((Math.round(v) % p.list.length) + p.list.length) % p.list.length;
+  return Math.max(p.min, Math.min(p.max, p.dec ? Math.round(v * 100) / 100 : Math.round(v)));
+}
+function setVal(k, v) {
+  const p = P[k]; v = clampV(k, v);
+  if (k === "link") { S.link = !!v; return; }
+  if (p.f) {
+    const cur = steps()[S.sel];
+    const delta = v - cur[p.f];      // LINK: same-type strokes move by the same amount, their differences stay
+    for (const st of steps()) if (st !== cur && S.link && st.t === cur.t) st[p.f] = clampV(k, st[p.f] + delta);
+    cur[p.f] = v;
+    return;
+  }
+  S[k] = v;
+}
+const fmt = k => { const p = P[k], v = val(k); return p.list ? p.list[v] : p.dec ? v.toFixed(p.dec) : String(Math.round(v)); };
+function defOf(k) { const p = P[k]; if (p.f && p.f !== "str") return STEPDEF[steps()[S.sel].t][p.f]; return p.list ? p.list[p.def] : p.dec ? p.def.toFixed(p.dec) : p.def; }
+function resetVal(k) { const p = P[k]; if (p.f && p.f !== "str") setVal(k, STEPDEF[steps()[S.sel].t][p.f]); else setVal(k, p.def); }
+
+// ---------- notes and chords ----------
+const NN = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"];
+const nname = n => { const o = Math.floor(n / 12) - 2; return NN[n % 12] + (o >= 0 ? String(o) : o === -1 ? "-" : "="); };
+const TUNING = [40, 45, 50, 55, 59, 64];
+function chordSpec(root) {
+  if (S.gmode === 1) return { rpc: root % 12, ivs: CTYPES[S.gtype][1], name: PC[root % 12] + " " + CTYPES[S.gtype][0] };
+  const sc = SCALES[S.gscale][1], pc = (root % 12 - S.gkey + 12) % 12;
+  let i = 0; for (let j = 0; j < 7; j++) if (sc[j] <= pc) i = j;
+  const ivs = [0, 2, 4].map(o => { const x = i + o; return sc[x % 7] + 12 * Math.floor(x / 7) - sc[i]; });
+  const rpc = (S.gkey + sc[i]) % 12, t = CTYPES.find(c => c[1].join() === ivs.join());
+  return { rpc, ivs, name: PC[rpc] + " " + (t ? t[0] : "?") };
+}
+function voice(spec) {
+  const pcs = new Set(spec.ivs.map(i => (spec.rpc + i) % 12));
+  if (S.gvoice === 1) { const base = 48 + spec.rpc; return [...spec.ivs.map(i => base + i), base + 12].slice(0, 6); }
+  let bs = -1, fb = 99;
+  for (let s = 0; s < 3; s++) { const f = (spec.rpc - TUNING[s] % 12 + 12) % 12; if (f <= 3 && bs < 0) { bs = s; fb = f; } }
+  if (bs < 0) for (let s = 0; s < 3; s++) { const f = (spec.rpc - TUNING[s] % 12 + 12) % 12; if (f < fb) { bs = s; fb = f; } }
+  const lo = Math.max(0, fb - 1), hi = Math.max(fb, 1) + 3, out = [TUNING[bs] + fb], have = new Set([spec.rpc]);
+  for (let s = bs + 1; s < 6; s++) {
+    let best = null;
+    for (let f = lo; f <= hi; f++) {
+      const pc = (TUNING[s] + f) % 12; if (!pcs.has(pc)) continue;
+      const score = (have.has(pc) ? 10 : 0) + f;
+      if (!best || score < best.score) best = { score, n: TUNING[s] + f, pc };
+    }
+    if (best) { out.push(best.n); have.add(best.pc); }
+  }
+  return out;
+}
+function chord() {
+  const inp = [...S.input].sort((a, b) => a - b);
+  if (!inp.length) return { notes: [], spec: null };
+  if (S.gmode === 0) return { notes: inp.slice(-6), spec: null };
+  const spec = chordSpec(inp[0]); return { notes: voice(spec).sort((a, b) => a - b), spec };
+}
+
+// ---------- stroke model ----------
+const stepMs = () => DIVS[S.div][1] / 2 / 480 * 60000 / S.bpm;
+function curveMax(x, v) { const c = v / 100, a = 7.9 * Math.abs(c), f = t => (Math.exp(a * t) - 1) / (Math.exp(a) - 1); return c > 0 ? f(x) : 1 - f(1 - x); }
+function layout(st, notes, sm) {
+  const N = notes.length; if (!N || st.t === "-") return [];
+  let rows = [...Array(N).keys()];
+  if (st.str === 1) rows = rows.slice(0, Math.min(3, N)); else if (st.str === 2) rows = rows.slice(Math.max(0, N - 3));
+  if (st.t === "U") rows.reverse();
+  const n = rows.length, out = [], mute = st.t === "X";
+  for (let k = 0; k < n; k++) {
+    const x = n > 1 ? k / (n - 1) : 0;
+    let off;
+    if (mute) off = k * 1.5;                 // a mute is one short chuck, no spread
+    else if (S.cf === "MAX") off = curveMax(k / n, 80) * sm;
+    else off = Math.min(sm * 0.95, st.time * Math.pow(x, Math.pow(2, st.shape / 100)));
+    let vel = mute ? st.vs : st.vs + (st.ve - st.vs) * x;
+    vel *= 1 - S.vfol / 100 + S.vfol / 100 * S.inVel / 127;
+    out.push({ row: rows[k], note: notes[rows[k]], off, vel: Math.max(0, Math.min(127, Math.round(vel))), dur: mute ? 35 : S.gate * sm, d: st.t, k });
+  }
+  return out;
+}
+const swingMs = (j, sm) => j % 2 ? S.swing / 100 * sm / 3 : 0;
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function buildEvents(hold) {
+  const { notes } = chord(), sm = stepMs(), pat = steps(), n = pat.length, ev = [], cuts = {}, rnd = rng(7);
+  if (notes.length) for (let j = 0; j * sm < hold; j++) {
+    const s = j * sm + swingMs(j % n, sm);
+    for (const q of layout(pat[j % n], notes, sm)) {
+      if (q.vel <= 0) continue;
+      const t = Math.max(s, s + q.off + (rnd() * 2 - 1) * S.hzt);
+      if (S.rel && t >= hold) { cuts[(j % n) + ":" + q.k] = 1; continue; }
+      const vel = Math.max(1, Math.min(127, Math.round(q.vel + (rnd() * 2 - 1) * S.hzv)));
+      ev.push({ t, row: q.row, note: q.note, vel, dur: q.dur, d: q.d });
+    }
+  }
+  ev.sort((a, b) => a.t - b.t);
+  for (let i = 0; i < ev.length; i++) for (let m = i + 1; m < ev.length; m++) if (ev[m].row === ev[i].row) { ev[i].dur = Math.min(ev[i].dur, ev[m].t - ev[i].t); break; }
+  return { ev, cuts, end: ev.reduce((a, e) => Math.max(a, e.t + e.dur), 0) };
+}
+const decayMs = () => Math.max(25, Math.min(400, 60 * Math.pow(stepMs() / 187.5, 2.5)));
+
+// ---------- sound: Karplus-Strong, quiet and limited ----------
+let AC = null, master = null, voices = [];
+const kcache = {};
+function ensureAudio() {
+  if (AC) return; AC = new (window.AudioContext || window.webkitAudioContext)();
+  const comp = AC.createDynamicsCompressor();
+  comp.threshold.value = -24; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.002; comp.release.value = 0.15;
+  master = AC.createGain(); master.gain.value = vol(); master.connect(comp).connect(AC.destination);
+}
+const vol = () => +document.getElementById("vol").value / 100 * 0.5;
+function ks(note) {
+  if (kcache[note]) return kcache[note];
+  const sr = AC.sampleRate, f = 440 * Math.pow(2, (note - 69) / 12), per = Math.max(2, Math.round(sr / f)), len = Math.floor(sr * 2.2);
+  const b = AC.createBuffer(1, len, sr), y = b.getChannelData(0), r = rng(note);
+  for (let i = 0; i < per; i++) y[i] = (r() * 2 - 1) * 0.5;
+  for (let i = 1; i < per; i++) y[i] = 0.6 * y[i] + 0.4 * y[i - 1];
+  const damp = 0.9965 + Math.max(0, (60 - note)) * 0.00004;
+  for (let i = per; i < len; i++) y[i] = damp * 0.5 * (y[i - per] + y[i - per - 1]);
+  return kcache[note] = b;
+}
+function stopAudio() { voices.forEach(v => { try { v.stop(); } catch (e) {} }); voices = []; }
+function play(hold) {
+  stopAudio(); const b = buildEvents(hold);
+  if (S.snd) {
+    ensureAudio(); AC.resume(); master.gain.value = vol();
+    const at0 = AC.currentTime + 0.06;
+    for (const e of b.ev) {
+      const src = AC.createBufferSource(), gn = AC.createGain(), at = at0 + e.t / 1000, off = at + Math.max(0.02, e.dur / 1000);
+      const amp = 0.12 * Math.pow(e.vel / 127, 1.6);
+      src.buffer = ks(e.note);
+      gn.gain.setValueAtTime(amp, at); gn.gain.setValueAtTime(amp, off); gn.gain.linearRampToValueAtTime(0, off + (e.d === "X" ? 0.01 : 0.06));
+      src.connect(gn).connect(master); src.start(at); src.stop(off + 0.08); voices.push(src);
+    }
+  }
+  S.play = Object.assign({ t0: performance.now() + 60, hold }, b);
+}
+function live(now) {
+  const res = { active: false, pos: 0, flash: [0, 0, 0, 0, 0, 0], held: false, cuts: {} };
+  if (!S.play) return res;
+  const t = now - S.play.t0, dec = decayMs(), pl = stepMs() * steps().length;
+  res.pos = t < 0 ? 0 : (t % pl) / pl; res.held = t < S.play.hold; res.cuts = S.play.cuts;
+  for (const e of S.play.ev) if (t >= e.t && t < e.t + dec) res.flash[e.row] = Math.max(res.flash[e.row], 1 - (t - e.t) / dec);
+  res.active = t < Math.max(S.play.hold, S.play.end);
+  return res;
+}
+
+// ---------- layout 480x240 ----------
+const W = 480, H = 240;
+const LX = 52, LW = 404, LY = 42, LH = 110;
+const ROWS = [0, 1, 2, 3, 4, 5].map(i => 52 + i * 18);
+const THICK = [3, 3, 2, 2, 1, 1];
+const TY = 156, TH = 14, R1 = 174, FY = 224;
+const TABS = ["CHORD", "STROKE", "FEEL"];
+const DV = { x: 72, y: 3, w: 56, h: 18 };
+const cv = document.getElementById("cv"); cv.width = W; cv.height = H; cv.style.width = W * Z + "px";
+const U = { regs: [], hover: null, hint: "" };
+function reg(x, y, w, h, o) { U.regs.push(Object.assign({ x, y, w, h }, o)); }
+function hit(x, y) { for (let i = U.regs.length - 1; i >= 0; i--) { const r = U.regs[i]; if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return r; } return null; }
+const hov = (kind, f) => U.hover && U.hover.kind === kind && (!f || f(U.hover));
+
+function cellHint(k) { return isList(k) ? `${NAMES[k]} ${fmt(k)}. CLICK, WHEEL. DOUBLE-CLICK: ${defOf(k)}` : `${NAMES[k]} ${fmt(k)}. DRAG, WHEEL, RIGHT-CLICK: TYPE. DOUBLE-CLICK: ${defOf(k)}`; }
+function cell(x, y, w, h, k, o = {}) {
+  const p = P[k], st = S.edit && S.edit.key === k ? (S.edit.bad ? "bad" : "edit") : S.drag && S.drag.keys.includes(k) ? "drag" : hov("cell", r => r.key === k) ? "hover" : "normal";
+  const dc = o.dir ? DIR[o.dir] : null, edit = st === "edit" || st === "bad", off = o.off;
+  R(x, y, w, h, edit ? C.edit : C.cell);
+  if (st === "hover") B(x, y, w, h, C.rim);
+  if (st === "drag") B(x, y, w, h, dc ? dc.hi : C.text);
+  if (edit) B(x, y, w, h, st === "bad" ? C.err : C.text);
+  T(o.lbl || p.lbl, x + 4, y + 4, off ? C.dim : dc ? dc.mid : C.label, 1);
+  if (edit) { const s = S.edit.text; T(s, x + 4, y + 15, st === "bad" ? C.err : C.text, 2); R(x + 4 + s.length * 12, y + 15, 2, 14, C.text); }
+  else if (k === "str") {          // strings icon: lit = played
+    const v = val(k);
+    for (let i = 0; i < 6; i++) { const on = v === 0 || (v === 1 && i < 3) || (v === 2 && i >= 3); R(x + 6, y + 14 + i * 3, w - 12, 1, off ? C.dim : on ? (dc ? dc.hi : C.text) : C.rim); }
+  } else {
+    const s = fmt(k); T(s, x + 4, y + 15, off ? C.dim : C.text, 2);
+    if (p.unit) T(p.unit, x + 6 + TW(s, 2), y + 21, C.label, 1);
+  }
+  if (p.list && !edit) arrowSmall(x + w - 10, y + 5, C.dim);
+  if (!off) reg(x, y, w, h, { kind: "cell", key: k, hint: cellHint(k) });
+}
+
+function header(lv) {
+  T("STRUM", 8, 5, C.text, 2);
+  const dh = hov("div");
+  R(DV.x, DV.y, DV.w, DV.h, C.cell); if (dh || S.menu) B(DV.x, DV.y, DV.w, DV.h, S.menu ? C.text : C.rim);
+  T(DIVS[S.div][0], DV.x + 4, DV.y + 2, C.text, 2); arrowSmall(DV.x + DV.w - 10, DV.y + 7, dh || S.menu ? C.text : C.label);
+  reg(DV.x, DV.y, DV.w, DV.h, { kind: "div", hint: `DIVISION ${DIVS[S.div][0]}: ONE STEP = HALF OF IT. CLICK: LIST. WHEEL: STEP` });
+  // release stops: X box
+  const rx = 134, rh = hov("rel");
+  R(rx, 3, 18, 18, S.rel ? C.text : C.cell); if (rh && !S.rel) B(rx, 3, 18, 18, C.rim);
+  cross(rx + 9, 12, 4, S.rel ? C.bg : C.dim);
+  reg(rx, 3, 18, 18, { kind: "rel", hint: S.rel ? "RELEASE STOPS ON: LETTING GO CANCELS UNPLAYED STRINGS" : "RELEASE STOPS OFF: THE STARTED STROKE PLAYS TO THE END" });
+  // slots
+  for (let i = 0; i < 8; i++) {
+    const x = 164 + i * 18, on = S.slot === i, h = hov("slot", r => r.i === i);
+    R(x, 3, 16, 18, on ? C.text : C.cell); if (h && !on) B(x, 3, 16, 18, C.rim);
+    TC(String(i + 1), x, 16, 8, on ? C.bg : h ? C.text : C.label, 1);
+    reg(x, 3, 16, 18, { kind: "slot", i, hint: `SLOT ${i + 1}: ${S.slots[i].map(s => s.t).join("")}. CLICK: SELECT. CTRL+CLICK: COPY SLOT ${S.slot + 1} HERE` });
+  }
+  for (const [nm, x, hint] of [["disk", 314, "SAVE BANK OF 8 SLOTS TO A FILE"], ["open", 332, "LOAD BANK FROM A FILE"]]) {
+    const h = hov("io", r => r.nm === nm); icon(nm, x + 2, 6, h ? C.text : C.label);
+    reg(x, 3, 16, 18, { kind: "io", nm, hint });
+  }
+  TR((lv.active ? "FREE " : "") + S.bpm, W - 8, 9, C.label, 1);
+  R(0, 23, W, 1, C.line);
+}
+
+const stepW = () => LW / steps().length;
+const stepX = j => LX + j * stepW() + swingMs(j, stepMs()) / stepMs() * stepW();
+function strokeRow() {
+  const pat = steps(), n = pat.length, sw = stepW();
+  for (let j = 0; j < n; j++) {
+    const x = Math.round(stepX(j)), st = pat[j], bx = LX + Math.round(j * sw), sel = j === S.sel, dc = DIR[st.t];
+    const h = hov("step", r => r.j === j), c = sel || h ? dc.hi : dc.mid;
+    if (st.t === "D") arrow(x + 2, 28, true, c);
+    else if (st.t === "U") arrow(x + 2, 28, false, c);
+    else if (st.t === "X") cross(x + 6, 30, 2, c);
+    else R(x + 5, 30, 2, 2, c);
+    if (sel) R(bx + 1, 37, Math.max(4, Math.round(sw) - 2), 2, dc.hi);
+    reg(bx, 25, Math.round(sw), 15, { kind: "step", j, hint: `STEP ${j + 1} ${dc.name}. CLICK: SELECT, AGAIN: CHANGE TYPE` });
+  }
+  // length +/-
+  TC(String(n), LX + LW + 1, 22, 31, C.text, 1);
+  for (const [s, x, d] of [["-", LX + LW + 2, -1], ["+", LX + LW + 16, 1]]) {
+    const h = hov("len", r => r.d === d); T(s, x, 41, h ? C.text : C.label, 1);
+    reg(x - 2, 38, 10, 12, { kind: "len", d, hint: d > 0 ? `STEPS IN THIS SLOT: ${n}. ADD ONE` : `STEPS IN THIS SLOT: ${n}. REMOVE THE LAST` });
+  }
+  reg(LX + LW + 1, 25, 22, 12, { kind: "lenlbl", hint: `STEPS IN SLOT ${S.slot + 1}: ${n} OF 16` });
+}
+
+function lane(lv) {
+  const ch = chord(), notes = ch.notes, N = notes.length, ghost = !N;
+  const pat = steps(), n = pat.length, sw = stepW(), sm = stepMs(), dn = ghost ? [40, 47, 52, 56, 59, 64] : notes;
+  R(LX, LY, LW, LH, C.lane);
+  R(LX + Math.round(S.sel * sw), LY, Math.round(sw), LH, "#1B1916");     // selected step backdrop
+  for (let j = 1; j < n; j++) R(LX + Math.round(j * sw), LY, 1, LH, C.line);
+  reg(LX, LY, LW, LH, { kind: "lane" });
+  ROWS.forEach((y, i) => {
+    const used = i < (ghost ? 6 : N), base = used ? C.str : C.rim, f = lv.flash[i], t = THICK[i] + (f > 0.5 ? 1 : 0);
+    R(LX, y - Math.floor(t / 2), LW, t, f > 0 ? mix(base, C.lit, f) : base);
+    const has = i < N;
+    let nc = !has ? C.dim : (lv.held || lv.active) ? C.calm : C.last;
+    if (has && S.nm && f > 0) nc = mix(nc, C.lit, f);
+    T(has ? nname(notes[i]) : "---", 6, y - 7, nc, 2);
+  });
+  const allPts = [];
+  for (let j = 0; j < n; j++) {
+    const st = pat[j], x0 = stepX(j), sel = j === S.sel;
+    const pts = layout(st, dn, sm).map(q => ({ q, x: Math.round(x0 + 2 + Math.min(sw - 6, q.off / sm * sw)), y: ROWS[q.row] }));
+    allPts[j] = pts; if (!pts.length) continue;
+    const dc = DIR[st.t], wpx = S.hzt / sm * sw;
+    for (const p of pts) {
+      if (lv.cuts[j + ":" + p.q.k]) continue;
+      const gx1 = Math.min(LX + LW, p.x + Math.round(p.q.dur / sm * sw));
+      R(p.x + 3, p.y + 3, gx1 - p.x - 3, 1, ghost ? C.rim : dc.dk);
+    }
+    for (const p of pts) {
+      if (p.q.vel <= 0) { B(p.x, p.y - 1, 3, 3, C.rim); continue; }
+      const cut = lv.cuts[j + ":" + p.q.k], c = ghost ? C.dim : lv.flash[p.q.row] > 0.5 ? C.lit : sel ? dc.hi : dc.mid;
+      if (st.t === "X") { cross(p.x + 1, p.y, 3, cut ? dc.dk : c); continue; }
+      // bar height = velocity; standing on the string or centred on it
+      const h = 2 + Math.round(p.q.vel / 127 * 13), y = S.bar === "B" ? p.y + 1 - h : p.y - Math.floor(h / 2);
+      const hw = Math.round(wpx);
+      if (hw >= 1 && S.hum === "L") R(p.x + 1 - hw, y - 2, hw * 2 + 1, 1, dc.dk);
+      if (hw >= 1 && S.hum === "W") R(p.x + 1 - hw, y, hw * 2 + 1, h, dc.dk);   // humanize = width of the bar
+      if (cut) B(p.x, y, 3, h, dc.mid); else R(p.x, y, 3, h, c);
+    }
+  }
+  U.pts = allPts;
+  if (lv.active) { const x = LX + Math.round((LW - 1) * lv.pos); R(x, 25, 1, LY + LH - 25, C.head); }
+}
+
+function tabs() {
+  R(0, TY, W, 1, C.line);
+  let x = 8;
+  TABS.forEach((name, i) => {
+    const w = TW(name, 1) + 14, on = S.tab === i, h = hov("tab", r => r.i === i);
+    R(x, TY + 1, w, TH - 1, on ? C.bg : C.cell); if (on) R(x, TY + 1, w, 2, C.text);
+    T(name, x + 7, TY + 5, on || h ? C.text : C.label, 1);
+    reg(x, TY, w, TH, { kind: "tab", i, hint: on ? `${name}. CLICK AGAIN: NEXT` : `OPEN ${name}` });
+    x += w + 2;
+  });
+  if (S.msg && performance.now() - S.msgT < 2500) TR(S.msg, W - 8, TY + 5, C.text, 1);
+}
+
+function body() {
+  const tab = TABS[S.tab];
+  if (tab === "STROKE") {
+    const st = steps()[S.sel], dc = DIR[st.t], rest = st.t === "-", mute = st.t === "X";
+    const d = st.t === "U" ? "U" : st.t === "D" ? "D" : null;
+    if (rest) T("REST: NOTHING PLAYS ON THIS STEP. CLICK ITS SIGN ABOVE THE STRINGS TO CHANGE", 8, R1 + 12, C.dim, 1);
+    else {
+      const list = mute ? [["vs", "VEL"], ["str"], ["link"]] : [["time"], ["shape"], ["vs"], ["ve"], ["str"], ["link"]];
+      list.forEach(([k, lbl], i) => cell(8 + i * 78, R1, 74, 32, k, { dir: k === "link" ? null : d, lbl }));
+      if (S.cf === "MAX" && !mute) T("MAX CURVE: TIME AND SHAPE IGNORED", 8, R1 + 38, C.dim, 1);
+      else if (S.link) T(`LINK: EDITS MOVE EVERY ${dc.name} STROKE OF THIS SLOT BY THE SAME AMOUNT`, 8, R1 + 38, C.dim, 1);
+    }
+  } else if (tab === "FEEL") {
+    ["swing", "hzt", "hzv", "qnt", "gate", "win", "vfol"].forEach((k, i) => cell(8 + i * 66, R1, 62, 32, k));
+  } else {
+    const off = S.gmode === 0;
+    ["gmode", "gtype", "gkey", "gscale", "gvoice"].forEach((k, i) => cell(8 + i * 70, R1, 66, 32, k,
+      { off: off && i > 0 || S.gmode === 1 && (k === "gkey" || k === "gscale") || S.gmode === 2 && k === "gtype" }));
+    const ch = chord(), inp = [...S.input].sort((a, b) => a - b);
+    if (!off && inp.length && ch.spec) {
+      T(nname(inp[0]) + " >", 362, R1 + 4, C.label, 1); T(ch.spec.name, 362, R1 + 15, C.text, 2);
+      T(ch.notes.map(nname).join(" "), 8, R1 + 38, C.calm, 1);
+    } else T(off ? "OFF: THE HELD CHORD IS PLAYED AS IS" : "HOLD ONE KEY", 8, R1 + 38, C.dim, 1);
+  }
+}
+function footer() {
+  R(0, FY, W, 1, C.line);
+  let s = U.hint;
+  if (S.drag) s = S.drag.keys.map(k => `${NAMES[k]} ${fmt(k)}`).join("  ");
+  if (S.edit) s = `TYPE ${NAMES[S.edit.key]} ${P[S.edit.key].min}..${P[S.edit.key].max}. ENTER: SET. ESC: CANCEL`;
+  T(s.slice(0, Math.floor((W - 16) / 6)), 8, FY + 5, C.label, 1);
+}
+function menu() {
+  if (!S.menu) return;
+  const x = DV.x, y = DV.y + DV.h, w = DV.w, ih = 15;
+  R(x, y, w, ih * DIVS.length + 2, C.cell); B(x, y, w, ih * DIVS.length + 2, C.text);
+  DIVS.forEach(([name], i) => {
+    const iy = y + 1 + i * ih, sel = i === S.div, h = hov("item", r => r.i === i);
+    if (sel) R(x + 1, iy, w - 2, ih, C.text); else if (h) R(x + 1, iy, w - 2, ih, C.rim);
+    T(name, x + 6, iy + 4, sel ? C.bg : C.text, 1);
+    reg(x, iy, w, ih, { kind: "item", i, hint: `DIVISION ${name}` });
+  });
+}
+function draw(now) {
+  g = cv.getContext("2d"); U.regs = [];
+  const lv = live(now);
+  R(0, 0, W, H, C.bg);
+  header(lv); strokeRow(); lane(lv); tabs(); body(); footer(); menu();
+}
+
+// ---------- input ----------
+function laneTarget(x) {
+  const n = steps().length, j = Math.max(0, Math.min(n - 1, Math.floor((x - LX) / stepW()))), st = steps()[j];
+  if (st.t === "-") return { j, keys: [] };
+  const p = (U.pts || [])[j] || [];
+  if (st.t === "X") return { j, keys: ["vs"] };
+  if (p.length > 1 && Math.abs(x - p[0].x) <= 4) return { j, keys: ["vs"] };            // first string: START
+  if (p.length > 1 && Math.abs(x - p[p.length - 1].x) <= 4) return { j, keys: ["ve"] }; // last string: END
+  if (S.cf === "MAX") return { j, keys: [] };
+  return { j, keys: ["shape", "time"] };          // between: [vertical, horizontal]
+}
+function commitEdit() { if (!S.edit) return; const v = parseFloat(S.edit.text); if (!isNaN(v)) setVal(S.edit.key, v); S.edit = null; }
+const pos = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * W / b.width, (e.clientY - b.top) * H / b.height]; };
+function flash(msg) { S.msg = msg; S.msgT = performance.now(); }
+cv.addEventListener("contextmenu", e => {
+  e.preventDefault(); const [x, y] = pos(e), r = hit(x, y);
+  commitEdit(); S.menu = false; if (r && r.kind === "cell" && !isList(r.key)) S.edit = { key: r.key, text: "", bad: false };
+});
+cv.addEventListener("mousedown", e => {
+  if (e.button !== 0) return; const [x, y] = pos(e), r = hit(x, y); commitEdit();
+  if (S.menu) { if (r && r.kind === "item") S.div = r.i; S.menu = false; return; }
+  if (!r) return;
+  switch (r.kind) {
+    case "div": S.menu = true; return;
+    case "rel": S.rel = !S.rel; return;
+    case "tab": S.tab = S.tab === r.i ? (r.i + 1) % TABS.length : r.i; return;
+    case "slot":
+      if (e.ctrlKey && r.i !== S.slot) { S.slots[r.i] = steps().map(s => Object.assign({}, s)); flash(`SLOT ${S.slot + 1} COPIED TO ${r.i + 1}`); }
+      S.slot = r.i; S.sel = Math.min(S.sel, steps().length - 1); return;
+    case "io": flash(r.nm === "disk" ? "BANK SAVED (MOCK)" : "BANK LOADED (MOCK)"); return;
+    case "len": {
+      const pat = steps();
+      if (r.d > 0 && pat.length < 16) pat.push(mkStep(pat.length % 2 ? "U" : "D"));
+      if (r.d < 0 && pat.length > 1) pat.pop();
+      S.sel = Math.min(S.sel, pat.length - 1); return;
+    }
+    case "step": {
+      if (S.sel === r.j) { const st = steps()[r.j], nt = TYPES[(TYPES.indexOf(st.t) + 1) % 4]; Object.assign(st, STEPDEF[nt], { t: nt }); }
+      S.sel = r.j; S.tab = 1; return;
+    }
+    case "cell":
+      if (isList(r.key)) { setVal(r.key, val(r.key) + 1); return; }
+      S.drag = { keys: [r.key], x0: x, y0: y, v0: [val(r.key)] }; return;
+    case "lane": {
+      const t = laneTarget(x); S.sel = t.j; S.tab = 1;
+      if (t.keys.length) S.drag = { keys: t.keys, both: t.both, x0: x, y0: y, v0: t.keys.map(val) };
+      return;
+    }
+  }
+});
+window.addEventListener("mousemove", e => {
+  const [x, y] = pos(e);
+  if (S.drag) {
+    const f = e.shiftKey ? 0.2 : 1, d = S.drag, dy = (d.y0 - y) * f;
+    if (d.both) { setVal("vs", d.v0[0] + dy * 0.5); setVal("ve", d.v0[1] + dy * 0.5); return; }
+    setVal(d.keys[0], d.v0[0] + dy * P[d.keys[0]].ppx);
+    if (d.keys[1]) setVal(d.keys[1], d.v0[1] + (x - d.x0) * 0.5 * f);
+    return;
+  }
+  const r = (x >= 0 && y >= 0 && x < W && y < H) ? hit(x, y) : null;
+  U.hover = r;
+  if (r && r.kind === "lane") {
+    const t = laneTarget(x), st = steps()[t.j];
+    U.hint = !t.keys.length ? `STEP ${t.j + 1} ${DIR[st.t].name}. CLICK: SELECT`
+      : `STEP ${t.j + 1}: ` + t.keys.map(k => `${P[k].lbl} ${steps()[t.j][P[k].f]}`).join("  ") + (t.keys.length > 1 ? ". DRAG: UP/DOWN SHAPE, LEFT/RIGHT TIME" : ". DRAG UP/DOWN");
+  } else U.hint = r ? r.hint : "";
+  cv.style.cursor = r && r.kind === "lane" ? "move" : r && r.kind === "cell" && !isList(r.key) ? "ns-resize" : r ? "pointer" : "default";
+});
+window.addEventListener("mouseup", () => { S.drag = null; });
+cv.addEventListener("dblclick", e => {
+  const [x, y] = pos(e), r = hit(x, y); if (!r) return;
+  if (r.kind === "cell") resetVal(r.key);
+  else if (r.kind === "lane") laneTarget(x).keys.forEach(resetVal);
+});
+cv.addEventListener("wheel", e => {
+  const [x, y] = pos(e), r = hit(x, y); if (!r) return; e.preventDefault();
+  const dir = e.deltaY < 0 ? 1 : -1;
+  if (r.kind === "div" || r.kind === "item") { S.div = Math.max(0, Math.min(DIVS.length - 1, S.div - dir)); return; }
+  if (r.kind === "slot") { S.slot = (S.slot - dir + 8) % 8; return; }
+  const k = r.kind === "cell" ? r.key : null; if (!k) return;
+  if (isList(k)) { setVal(k, val(k) + dir); return; }
+  setVal(k, val(k) + dir * P[k].step * (e.shiftKey ? (k === "gate" ? 5 : 10) : 1));
+}, { passive: false });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && S.menu) { S.menu = false; return; }
+  if (!S.edit) return; const k = S.edit.key;
+  if (e.key === "Escape") { S.edit = null; return; }
+  if (e.key === "Enter") { commitEdit(); return; }
+  if (e.key === "Backspace") S.edit.text = S.edit.text.slice(0, -1);
+  else if (/^[0-9.\-]$/.test(e.key) && S.edit.text.length < 5) S.edit.text += e.key;
+  else return;
+  e.preventDefault(); const v = parseFloat(S.edit.text);
+  S.edit.bad = !isNaN(v) && (v < P[k].min || v > P[k].max);
+});
+
+// ---------- console ----------
+const INPUTS = { E6: [40, 47, 52, 56, 59, 64], C4: [48, 52, 55, 60], Am: [45, 52, 57, 60, 64], N48: [48], N45: [45], none: [] };
+function group(attr, fn) {
+  const all = document.querySelectorAll(`[${attr}]`);
+  all.forEach(b => b.onclick = () => { all.forEach(o => o.classList.toggle("on", o === b)); fn(b.getAttribute(attr)); });
+}
+group("data-in", v => { S.input = INPUTS[v]; S.play = null; stopAudio(); });
+group("data-cf", v => S.cf = v);
+group("data-bpm", v => S.bpm = +v);
+group("data-bar", v => S.bar = v);
+group("data-hum", v => S.hum = v);
+group("data-nm", v => S.nm = v === "1");
+group("data-iv", v => S.inVel = +v);
+group("data-snd", v => { S.snd = v === "1"; if (!S.snd) stopAudio(); });
+document.getElementById("vol").oninput = () => { if (master) master.gain.value = vol(); };
+const cycle = () => stepMs() * Math.max(2, steps().length);
+document.getElementById("bPlay").onclick = () => play(cycle() * 2);
+document.getElementById("bBars").onclick = () => play(4 * 60000 / S.bpm * 2);
+document.getElementById("bShort").onclick = () => play(stepMs() * 0.6);
+document.getElementById("bStop").onclick = () => { S.play = null; stopAudio(); };
+document.getElementById("bZoom").onclick = e => { Z = Z === 1 ? 2 : 1; e.target.classList.toggle("on", Z === 2); cv.style.width = W * Z + "px"; };
+
+function frame(now) { draw(now); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

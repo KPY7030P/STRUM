@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STRUM: окно v2</title>
+<style>
+  body { margin: 0; background: #0b0a09; color: #c9c0b4; font: 14px/1.55 Consolas, "Courier New", monospace; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 80px; }
+  h1 { color: #ece4d8; font-size: 22px; margin: 4px 0 8px; }
+  h2 { color: #ece4d8; font-size: 18px; border-top: 1px solid #3a3530; padding-top: 16px; margin-top: 28px; }
+  p, li { max-width: 960px; }
+  p { margin: 6px 0; }
+  code { color: #ece4d8; }
+  canvas { display: block; image-rendering: pixelated; outline: 1px solid #2a2622; cursor: default; max-width: 100%; }
+  .lbl { color: #8a8178; font-size: 12px; }
+  .bar { position: sticky; top: 0; z-index: 2; background: #0b0a09; border-bottom: 1px solid #2a2622; padding: 8px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { font: 13px Consolas, monospace; background: #201d1a; color: #ece4d8; border: 1px solid #4a443d; padding: 4px 10px; cursor: pointer; }
+  button:hover { border-color: #ece4d8; }
+  button.on { background: #ece4d8; color: #121110; }
+  .wrap { overflow-x: auto; margin-top: 12px; }
+  ul { padding-left: 20px; }
+</style>
+</head>
+<body>
+<main>
+<h1>STRUM: окно v2 (компакт)</h1>
+<p>По решениям владельца (docs/DECISIONS.md, docs/design/owner-feedback-1.md): компактная лента цикла, низкая струна
+сверху, имена нот в 3 знака как в трекерах, Division выпадающим списком, два блока настроек — открыт один, размер окна
+постоянный. Нарисовано так, как это будет в GDI: прямоугольники, линии без сглаживания, битовый шрифт 5x7.</p>
+
+<div class="bar">
+  <button id="bPlay">Держать аккорд 2 цикла</button>
+  <button id="bShort">Короткая нота</button>
+  <span class="lbl">аккорд:</span>
+  <button data-ch="E6" class="on">E, 6 нот</button>
+  <button data-ch="C4">C, 4 ноты</button>
+  <button data-ch="LOW">низкий, 3 ноты</button>
+  <button data-ch="none">ещё не брали</button>
+  <span class="lbl">темп:</span>
+  <button data-bpm="90">90</button><button data-bpm="120" class="on">120</button><button data-bpm="160">160</button>
+  <span class="lbl">затухание струны:</span>
+  <button data-dec="60">60 мс</button><button data-dec="120" class="on">120 мс</button><button data-dec="250">250 мс</button>
+  <button id="bZoom">×2</button>
+</div>
+
+<div class="wrap"><canvas id="cv"></canvas></div>
+
+<h2>Что изменилось после v1</h2>
+<ul>
+  <li><b>Струна горит по всей длине</b> в момент удара по ней и быстро гаснет (затухание можно попробовать кнопками
+    сверху: 60, 120, 250 мс). Длина звучания (Gate) показана тонкой линией от засечки и не держит подсветку.</li>
+  <li><b>Два блока внизу: STROKE и VELOCITY.</b> Клик по узкой шапке раскрывает блок, второй сворачивается. Окно не
+    меняет размер.</li>
+  <li><b>Лента следует за открытым блоком.</b> STROKE: засечки одной высоты, тянешь половину ленты вверх-вниз —
+    меняется разброс удара. VELOCITY: засечки становятся столбиками высотой по силе; тянешь у первого столбика —
+    сила в начале, у последнего — в конце, между ними — кривая силы.</li>
+  <li><b>Division</b> — выпадающий список из 7 пунктов в шапке. Колесо над ним листает.</li>
+  <li><b>Имена нот</b>: <code>E-1</code>, <code>C#3</code>; октава −1 — <code>D--</code>, −2 — <code>C-=</code>.</li>
+  <li><b>Правый клик по ячейке</b> — ввод числа с клавиатуры. Enter принимает, Esc отменяет. Двойной клик —
+    значение по умолчанию.</li>
+</ul>
+</main>
+
+<script>
+"use strict";
+// ---------- 5x7 bitmap font, ASCII 32..95, 5 columns per glyph, LSB = top row ----------
+const FONT = ("0000000000 00005F0000 0007000700 147F147F14 242A7F2A12 2313086462 3649562050 0008070300 001C224100 0041221C00 " +
+ "2A1C7F1C2A 08083E0808 0080703000 0808080808 0000606000 2010080402 3E5149453E 00427F4000 7249494946 2141494D33 " +
+ "1814127F10 2745454539 3C4A494931 4121110907 3649494936 464949291E 0000140000 0040340000 0008142241 1414141414 " +
+ "0041221408 0201590906 3E415D594E 7C1211127C 7F49494936 3E41414122 7F4141413E 7F49494941 7F09090901 3E41415173 " +
+ "7F0808087F 00417F4100 2040413F01 7F08142241 7F40404040 7F021C027F 7F0408107F 3E4141413E 7F09090906 3E4151215E " +
+ "7F09192946 2649494932 03017F0103 3F4040403F 1F2040201F 3F4038403F 6314081463 0304780403 6159494D43 007F414141 " +
+ "0204081020 004141417F 0402010204 4040404040").split(" ");
+
+const C = {
+  bg: "#121110", lane: "#161412", cell: "#201D1A", line: "#2A2622", rim: "#4A443D", str: "#6B5F50",
+  dim: "#5C554D", label: "#9A9086", head: "#8A8178", last: "#7A7168", text: "#ECE4D8", lit: "#F2E6D0",
+  edit: "#0C0B0A", err: "#E05040",
+};
+const DIR = {
+  D: { hi: "#F0A040", mid: "#B07830", dk: "#5A3C18", name: "DOWN" },
+  U: { hi: "#50B8D8", mid: "#3A88A0", dk: "#1D4A5A", name: "UP" },
+};
+
+let g, Z = 1;
+function R(x, y, w, h, c) { if (w <= 0 || h <= 0) return; g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+function B(x, y, w, h, c) { R(x, y, w, 1, c); R(x, y + h - 1, w, 1, c); R(x, y, 1, h, c); R(x + w - 1, y, 1, h, c); }
+function L(x0, y0, x1, y1, c) {
+  x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1); g.fillStyle = c;
+  const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1; let err = dx + dy;
+  for (;;) { g.fillRect(x0, y0, 1, 1); if (x0 === x1 && y0 === y1) break; const e2 = 2 * err; if (e2 >= dy) { err += dy; x0 += sx; } if (e2 <= dx) { err += dx; y0 += sy; } }
+}
+function T(s, x, y, c = C.text, z = 2) {
+  g.fillStyle = c; s = String(s);
+  for (let i = 0; i < s.length; i++) {
+    const hex = FONT[s.charCodeAt(i) - 32]; if (!hex) continue; const cx = x + i * 6 * z;
+    for (let col = 0; col < 5; col++) { const bits = parseInt(hex.substr(col * 2, 2), 16); for (let row = 0; row < 8; row++) if (bits >> row & 1) g.fillRect(cx + col * z, y + row * z, z, z); }
+  }
+}
+const TW = (s, z = 2) => String(s).length * 6 * z - z;
+const TR = (s, right, y, c, z = 2) => T(s, right - TW(s, z), y, c, z);
+function arrow(x, y, down, c) { for (let r = 0; r < 5; r++) { const w = 9 - 2 * r; R(x + r, down ? y + r : y + 4 - r, w, 1, c); } }
+function arrowSmall(x, y, open, c) { for (let r = 0; r < 4; r++) { if (open) R(x + r, y + r, 7 - 2 * r, 1, c); else R(x + r, y + r, 1, 7 - 2 * r, c); } }
+// GDI has no alpha, the engine mixes the colour itself
+function mix(a, b, t) {
+  const p = s => [1, 3, 5].map(i => parseInt(s.substr(i, 2), 16)), A = p(a), Bc = p(b);
+  return "#" + A.map((v, i) => Math.round(v + (Bc[i] - v) * t).toString(16).padStart(2, "0")).join("");
+}
+
+// ---------- model (DECISIONS: Division list, note names, k/N and k/(N-1)) ----------
+const DIVS = [["1/1", 1920], ["1/2", 960], ["1/4", 480], ["1/8", 240], ["1/16", 120], ["1/4T", 320], ["1/8T", 160]];
+const P = {
+  cdn: { min: -100, max: 100, def: 80, ppx: 1, step: 1, lbl: "CURVE DN", name: "STRUM CURVE DN", d: "D" },
+  cup: { min: -100, max: 100, def: 80, ppx: 1, step: 1, lbl: "CURVE UP", name: "STRUM CURVE UP", d: "U" },
+  gate: { min: 0.05, max: 4, def: 1, ppx: 0.01, step: 0.05, lbl: "GATE", name: "GATE", dec: 2 },
+  win: { min: 0, max: 50, def: 0, ppx: 0.5, step: 1, lbl: "WINDOW", name: "CHORD WINDOW MS", unit: "MS" },
+  vds: { min: 0, max: 127, def: 100, ppx: 0.5, step: 1, lbl: "START", name: "VEL DN START", d: "D" },
+  vde: { min: 0, max: 127, def: 81, ppx: 0.5, step: 1, lbl: "END", name: "VEL DN END", d: "D" },
+  vcd: { min: -100, max: 100, def: 0, ppx: 1, step: 1, lbl: "CURVE", name: "VEL CURVE DN", d: "D" },
+  vus: { min: 0, max: 127, def: 108, ppx: 0.5, step: 1, lbl: "START", name: "VEL UP START", d: "U" },
+  vue: { min: 0, max: 127, def: 96, ppx: 0.5, step: 1, lbl: "END", name: "VEL UP END", d: "U" },
+  vcu: { min: -100, max: 100, def: 0, ppx: 1, step: 1, lbl: "CURVE", name: "VEL CURVE UP", d: "U" },
+};
+const VKEYS = { D: ["vds", "vde", "vcd"], U: ["vus", "vue", "vcu"] };
+const S = { div: 2, rel: true, chord: "E6", play: null, edit: null, drag: null, block: "STROKE", menu: false, bpm: 120, decay: 120 };
+for (const k in P) S[k] = P[k].def;
+const CHORDS = { E6: [40, 47, 52, 56, 59, 64], C4: [48, 52, 55, 60], LOW: [12, 19, 24], none: null };
+const NN = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"];
+// Live octaves (C3 = 60). Three characters always: -1 -> "-", -2 -> "=".
+const nname = n => { const o = Math.floor(n / 12) - 2; return NN[n % 12] + (o >= 0 ? String(o) : o === -1 ? "-" : "="); };
+const loopT = () => DIVS[S.div][1];
+const cycleMs = () => loopT() / 480 * 60000 / S.bpm;
+const fmt = k => { const v = S[k]; return P[k].dec ? v.toFixed(P[k].dec) : String(Math.round(v)); };
+
+function curve(x, v) {
+  const c = v / 100; if (Math.abs(c) < 1e-3) return x;
+  const a = 7.9 * Math.abs(c), f = t => (Math.exp(a * t) - 1) / (Math.exp(a) - 1);
+  return c > 0 ? f(x) : 1 - f(1 - x);
+}
+function chordNotes() { return CHORDS[S.chord] || [0, 0, 0, 0, 0, 0]; }
+// Stroke layout: notes in play order. off = offset / half (0..1), row = string (0 = low, top).
+function stroke(d) {
+  const notes = chordNotes(), N = notes.length, out = [];
+  const cv = d === "D" ? S.cdn : S.cup, vs = d === "D" ? S.vds : S.vus, ve = d === "D" ? S.vde : S.vue, vc = d === "D" ? S.vcd : S.vcu;
+  for (let k = 0; k < N; k++) {
+    const row = d === "D" ? k : N - 1 - k;
+    out.push({ k, row, note: notes[row], off: curve(k / N, cv),
+      vel: Math.round(vs + (ve - vs) * curve(N > 1 ? k / (N - 1) : 0, vc)) });
+  }
+  return out;
+}
+
+// ---------- live state: flash per string, decays in S.decay ms ----------
+function live(now) {
+  const res = { active: false, pos: 0, flash: [0, 0, 0, 0, 0, 0], cut: {}, held: false };
+  if (!S.play) return res;
+  const t = now - S.play.t0, cyc = cycleMs(), half = cyc / 2, hold = S.play.hold;
+  res.pos = (t % cyc) / cyc; res.held = t < hold;
+  let lastEnd = hold;
+  for (let i = 0; i * cyc < hold; i++) {
+    for (const d of ["D", "U"]) {
+      const start = i * cyc + (d === "U" ? half : 0);
+      if (start >= hold) continue;                      // all released: no next stroke
+      for (const n of stroke(d)) {
+        if (n.vel <= 0) continue;
+        const f = start + n.off * half;
+        if (S.rel && f >= hold) { res.cut[d + n.k] = 1; continue; }
+        lastEnd = Math.max(lastEnd, f + S.decay);
+        if (t >= f && t < f + S.decay) res.flash[n.row] = Math.max(res.flash[n.row], 1 - (t - f) / S.decay);
+      }
+    }
+  }
+  res.active = t < lastEnd;
+  return res;
+}
+
+// ---------- layout, 480x252 at 100% ----------
+const W = 480, H = 252;
+const LX = 56, LW = 416, HALF = 208, LY = 46, LH = 112;           // lane
+const ROWS = [0, 1, 2, 3, 4, 5].map(i => 56 + i * 18);           // string centres, low on top
+const THICK = [3, 3, 2, 2, 1, 1];
+const BY = 162, BH = 14, BODY = 44;                                // blocks
+const DV = { x: 76, y: 4, w: 64, h: 20 };                          // division drop-down
+
+const cv = document.getElementById("cv"); cv.width = W; cv.height = H;
+const U = { regs: [], hover: null, hint: "" };
+function reg(x, y, w, h, o) { U.regs.push(Object.assign({ x, y, w, h }, o)); }
+function hit(x, y) { for (let i = U.regs.length - 1; i >= 0; i--) { const r = U.regs[i]; if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return r; } return null; }
+
+function cellHint(k) { const p = P[k]; return `${p.name} ${fmt(k)}. DRAG, WHEEL. RIGHT-CLICK: TYPE. DOUBLE-CLICK: ${p.dec ? p.def.toFixed(p.dec) : p.def}`; }
+function cell(x, y, w, h, k) {
+  const p = P[k], st = S.edit && S.edit.key === k ? (S.edit.bad ? "bad" : "edit") : S.drag && S.drag.key === k ? "drag" : U.hover && U.hover.kind === "cell" && U.hover.key === k ? "hover" : "normal";
+  const dc = p.d ? DIR[p.d] : null, edit = st === "edit" || st === "bad";
+  R(x, y, w, h, edit ? C.edit : C.cell);
+  if (st === "hover") B(x, y, w, h, C.rim);
+  if (st === "drag") B(x, y, w, h, dc ? dc.hi : C.text);
+  if (edit) B(x, y, w, h, st === "bad" ? C.err : C.text);
+  T(p.lbl, x + 4, y + 4, dc ? dc.mid : C.label, 1);
+  if (edit) { const s = S.edit.text; T(s, x + 4, y + 15, st === "bad" ? C.err : C.text, 2); R(x + 4 + s.length * 12, y + 15, 2, 14, C.text); }
+  else { const s = fmt(k); T(s, x + 4, y + 15, C.text, 2); if (p.unit) T(p.unit, x + 6 + TW(s, 2), y + 21, C.label, 1); }
+  reg(x, y, w, h, { kind: "cell", key: k, hint: cellHint(k) });
+}
+
+function header(lv) {
+  T("STRUM", 8, 7, C.text, 2);
+  const hov = U.hover && U.hover.kind === "div";
+  R(DV.x, DV.y, DV.w, DV.h, C.cell); if (hov || S.menu) B(DV.x, DV.y, DV.w, DV.h, S.menu ? C.text : C.rim);
+  T(DIVS[S.div][0], DV.x + 5, DV.y + 3, C.text, 2);
+  arrowSmall(DV.x + DV.w - 12, DV.y + 8, true, hov || S.menu ? C.text : C.label);
+  reg(DV.x, DV.y, DV.w, DV.h, { kind: "div", hint: `DIVISION ${DIVS[S.div][0]}: DOWN EVERY ${DIVS[S.div][0]}, UP IN BETWEEN. CLICK: LIST. WHEEL: STEP` });
+  const rx = 148, ry = 4, rw = 116, rh = 20, rhov = U.hover && U.hover.kind === "rel";
+  R(rx, ry, rw, rh, C.cell); if (rhov) B(rx, ry, rw, rh, C.rim);
+  if (S.rel) R(rx + 6, ry + 6, 8, 8, C.text); else B(rx + 6, ry + 6, 8, 8, C.rim);
+  T("RELEASE STOPS", rx + 20, ry + 6, S.rel ? C.text : C.label, 1);
+  reg(rx, ry, rw, rh, { kind: "rel", hint: S.rel ? "RELEASE STOPS ON: LETTING GO CANCELS UNPLAYED STRINGS" : "RELEASE STOPS OFF: THE STARTED STROKE PLAYS TO THE END" });
+  TR((lv.active ? "FREE " : "STOP ") + S.bpm + " BPM", W - 8, 10, C.label, 1);
+  R(0, 27, W, 1, C.line);
+}
+
+function strokeRow() {
+  const loop = loopT(), trip = DIVS[S.div][0].endsWith("T");
+  const sub = Math.min(trip ? 80 : 120, loop / 2), n = Math.round(loop / sub), beat = trip ? 3 : 4;
+  for (let j = 0; j <= n; j++) {
+    const tx = Math.min(LX + LW - 1, LX + Math.round(LW * j / n)), tall = j % beat === 0 || j === n;
+    R(tx, tall ? 36 : 40, 1, tall ? 10 : 6, C.rim);
+  }
+  arrow(LX + 3, 31, true, DIR.D.hi); T("DOWN", LX + 15, 31, DIR.D.mid, 1);
+  arrow(LX + HALF + 3, 31, false, DIR.U.hi); T("UP", LX + HALF + 15, 31, DIR.U.mid, 1);
+}
+
+function lane(lv) {
+  const vel = S.block === "VELOCITY", ghost = !CHORDS[S.chord], notes = CHORDS[S.chord], N = chordNotes().length;
+  R(LX, LY, LW, LH, C.lane); R(LX + HALF, LY, 1, LH, C.line);
+  for (const d of ["D", "U"]) reg(LX + (d === "U" ? HALF : 0), LY, HALF, LH, { kind: "lane", d });
+  // strings: the whole length lights on a hit, then fades
+  ROWS.forEach((y, i) => {
+    const used = i < N, base = used ? C.str : C.rim, f = lv.flash[i];
+    const t = THICK[i] + (f > 0.5 ? 1 : 0);
+    R(LX, y - Math.floor(t / 2), LW, t, f > 0 ? mix(base, C.lit, f) : base);
+    const has = notes && i < notes.length;
+    const nc = !has ? C.dim : f > 0 ? mix(C.text, C.lit, f) : lv.held || lv.active ? C.text : C.last;
+    T(has ? nname(notes[i]) : "---", 8, y - 7, nc, 2);
+  });
+  const pts = {};
+  for (const d of ["D", "U"]) {
+    const dc = DIR[d], ox = LX + (d === "U" ? HALF : 0), st = stroke(d);
+    const hot = U.hover && (U.hover.kind === "lane" || U.hover.kind === "mark") && U.hover.d === d || (S.drag && S.drag.lane && S.drag.d === d);
+    const trailC = ghost ? C.dim : hot ? dc.hi : dc.mid;
+    const p = st.map(n => ({ n, x: ox + 2 + Math.round((HALF - 8) * n.off), y: ROWS[n.row] }));
+    pts[d] = p;
+    if (!vel) {
+      for (const q of p) {        // gate: thin line under the string, does not hold the light
+        if (lv.cut[d + q.n.k] || q.n.vel <= 0) continue;
+        const gx1 = Math.min(LX + LW, q.x + Math.round(HALF * S.gate));
+        R(q.x + 3, q.y + 3, gx1 - q.x - 3, 1, ghost ? C.rim : dc.dk);
+      }
+      for (let i = 1; i < p.length; i++) L(p[i - 1].x + 1, p[i - 1].y, p[i].x + 1, p[i].y, trailC);
+    }
+    for (const q of p) {
+      const cut = lv.cut[d + q.n.k], c = ghost ? C.dim : lv.flash[q.n.row] > 0.5 ? C.lit : dc.hi;
+      if (q.n.vel <= 0) { B(q.x, q.y - 1, 3, 3, C.rim); continue; }
+      let y, h;
+      if (vel) { h = 2 + Math.round(q.n.vel / 127 * 14); y = q.y + 1 - h; } else { h = 13; y = q.y - 6; }
+      if (cut) B(q.x, y, 3, h, dc.mid); else R(q.x, y, 3, h, c);
+      if (!ghost) reg(q.x - 2, y - 2, 7, h + 4, { kind: "mark", d,
+        hint: `${nname(q.n.note)}  ${dc.name}  +${Math.round(q.n.off * cycleMs() / 2)} MS  VEL ${q.n.vel}` });
+    }
+  }
+  U.pts = pts;
+  if (lv.active) { const x = LX + Math.round((LW - 1) * lv.pos); R(x, 30, 1, LY + LH - 30, C.head); }
+}
+
+function blocks() {
+  const hdr = (y, name, open, summary) => {
+    const hov = U.hover && U.hover.kind === "block" && U.hover.name === name;
+    R(0, y, W, BH, open ? C.bg : C.cell); R(0, y, W, 1, C.line);
+    arrowSmall(8, y + 4, open, open || hov ? C.text : C.label);
+    T(name, 20, y + 4, open || hov ? C.text : C.label, 1);
+    if (!open) T(summary, 100, y + 4, C.dim, 1);
+    reg(0, y, W, BH, { kind: "block", name, hint: open ? `${name} OPEN` : `CLICK: OPEN ${name}` });
+  };
+  const sumS = `CURVE ${fmt("cdn")} / ${fmt("cup")}   GATE ${fmt("gate")}   WINDOW ${fmt("win")} MS`;
+  const sumV = `DN ${fmt("vds")} > ${fmt("vde")}   UP ${fmt("vus")} > ${fmt("vue")}`;
+  if (S.block === "STROKE") {
+    hdr(BY, "STROKE", true, sumS);
+    ["cdn", "cup", "gate", "win"].forEach((k, i) => cell(8 + i * 118, BY + BH + 6, 110, 32, k));
+    hdr(BY + BH + BODY, "VELOCITY", false, sumV);
+  } else {
+    hdr(BY, "STROKE", false, sumS);
+    hdr(BY + BH, "VELOCITY", true, sumV);
+    for (const [d, x0] of [["D", 8], ["U", 248]]) VKEYS[d].forEach((k, i) => cell(x0 + i * 76, BY + 2 * BH + 6, 72, 32, k));
+  }
+}
+
+function footer() {
+  const y = H - 16; R(0, y, W, 1, C.line);
+  let s = U.hint;
+  if (S.drag) s = `${P[S.drag.key].name} ${fmt(S.drag.key)}`;
+  if (S.edit) s = `TYPE ${P[S.edit.key].name} ${P[S.edit.key].min}..${P[S.edit.key].max}. ENTER: SET. ESC: CANCEL`;
+  T(s.slice(0, Math.floor((W - 16) / 6)), 8, y + 5, C.label, 1);
+}
+
+function menu() {
+  if (!S.menu) return;
+  const x = DV.x, y = DV.y + DV.h, w = DV.w, ih = 16;
+  R(x, y, w, ih * DIVS.length + 2, C.cell); B(x, y, w, ih * DIVS.length + 2, C.text);
+  DIVS.forEach(([name], i) => {
+    const iy = y + 1 + i * ih, sel = i === S.div, hov = U.hover && U.hover.kind === "item" && U.hover.i === i;
+    if (sel) R(x + 1, iy, w - 2, ih, C.text); else if (hov) R(x + 1, iy, w - 2, ih, C.rim);
+    T(name, x + 6, iy + 4, sel ? C.bg : C.text, 1);
+    reg(x, iy, w, ih, { kind: "item", i, hint: `DIVISION ${name}` });
+  });
+}
+
+function draw(now) {
+  g = cv.getContext("2d"); U.regs = [];
+  const lv = live(now);
+  R(0, 0, W, H, C.bg);
+  header(lv); strokeRow(); lane(lv); blocks(); footer(); menu();
+}
+
+// ---------- input ----------
+const clamp = (k, v) => Math.max(P[k].min, Math.min(P[k].max, v));
+function laneKey(r, x) {
+  if (S.block === "STROKE") return r.d === "D" ? "cdn" : "cup";
+  const ks = VKEYS[r.d], p = (U.pts || {})[r.d] || [];
+  if (!p.length) return ks[2];
+  if (Math.abs(x - p[0].x) <= 8) return ks[0];
+  if (Math.abs(x - p[p.length - 1].x) <= 8) return ks[1];
+  return ks[2];
+}
+function keyOf(r, x) { if (!r) return null; if (r.kind === "cell") return r.key; if (r.kind === "lane" || r.kind === "mark") return laneKey(r, x); return null; }
+function commitEdit() { if (!S.edit) return; const v = parseFloat(S.edit.text); if (!isNaN(v)) S[S.edit.key] = clamp(S.edit.key, P[S.edit.key].dec ? v : Math.round(v)); S.edit = null; }
+const pos = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * W / b.width, (e.clientY - b.top) * H / b.height]; };
+
+cv.addEventListener("contextmenu", e => {
+  e.preventDefault(); const [x, y] = pos(e), r = hit(x, y);
+  commitEdit(); S.menu = false; if (r && r.kind === "cell") S.edit = { key: r.key, text: "", bad: false };
+});
+cv.addEventListener("mousedown", e => {
+  if (e.button !== 0) return; const [x, y] = pos(e), r = hit(x, y); commitEdit();
+  if (S.menu) { if (r && r.kind === "item") S.div = r.i; S.menu = false; return; }
+  if (!r) return;
+  if (r.kind === "div") { S.menu = true; return; }
+  if (r.kind === "rel") { S.rel = !S.rel; return; }
+  if (r.kind === "block") { S.block = r.name; return; }
+  const k = keyOf(r, x); if (!k) return;
+  S.drag = { key: k, y0: y, v0: S[k], d: r.d || P[k].d, lane: r.kind !== "cell" };
+});
+window.addEventListener("mousemove", e => {
+  const [x, y] = pos(e);
+  if (S.drag) {
+    const k = S.drag.key, f = e.shiftKey ? 0.2 : 1, v = S.drag.v0 + (S.drag.y0 - y) * P[k].ppx * f;
+    S[k] = clamp(k, P[k].dec ? Math.round(v * 100) / 100 : Math.round(v)); return;
+  }
+  const r = (x >= 0 && y >= 0 && x < W && y < H) ? hit(x, y) : null;
+  U.hover = r;
+  if (r && r.kind === "lane") { const k = laneKey(r, x); U.hint = `${P[k].name} ${fmt(k)}. DRAG UP/DOWN. SHIFT: FINE. DOUBLE-CLICK: ${P[k].def}`; }
+  else U.hint = r ? r.hint : "";
+  cv.style.cursor = r && (r.kind === "lane" || r.kind === "cell" || r.kind === "mark") ? "ns-resize" : r ? "pointer" : "default";
+});
+window.addEventListener("mouseup", () => { S.drag = null; });
+cv.addEventListener("dblclick", e => { const [x, y] = pos(e), r = hit(x, y), k = keyOf(r, x); if (k) S[k] = P[k].def; });
+cv.addEventListener("wheel", e => {
+  const [x, y] = pos(e), r = hit(x, y); if (!r) return; e.preventDefault();
+  if (r.kind === "div" || r.kind === "item") { S.div = Math.max(0, Math.min(DIVS.length - 1, S.div + (e.deltaY < 0 ? -1 : 1))); return; }
+  const k = keyOf(r, x); if (!k) return;
+  const st = P[k].step * (e.shiftKey ? (k === "gate" ? 5 : 10) : 1);
+  S[k] = clamp(k, Math.round((S[k] + (e.deltaY < 0 ? st : -st)) * 100) / 100);
+}, { passive: false });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && S.menu) { S.menu = false; return; }
+  if (!S.edit) return; const k = S.edit.key;
+  if (e.key === "Escape") { S.edit = null; return; }
+  if (e.key === "Enter") { commitEdit(); return; }
+  if (e.key === "Backspace") S.edit.text = S.edit.text.slice(0, -1);
+  else if (/^[0-9.\-]$/.test(e.key) && S.edit.text.length < 5) S.edit.text += e.key;
+  else return;
+  e.preventDefault(); const v = parseFloat(S.edit.text);
+  S.edit.bad = !isNaN(v) && (v < P[k].min || v > P[k].max);
+});
+
+// ---------- demo controls ----------
+function group(attr, fn) {
+  const all = document.querySelectorAll(`[${attr}]`);
+  all.forEach(b => b.onclick = () => { all.forEach(o => o.classList.toggle("on", o === b)); fn(b.getAttribute(attr)); });
+}
+group("data-ch", c => { S.chord = c; S.play = null; });
+group("data-bpm", v => S.bpm = +v);
+group("data-dec", v => S.decay = +v);
+function playFor(frac) { if (!CHORDS[S.chord]) document.querySelector('[data-ch="E6"]').click(); S.play = { t0: performance.now(), hold: cycleMs() * frac }; }
+document.getElementById("bPlay").onclick = () => playFor(2);
+document.getElementById("bShort").onclick = () => playFor(0.3);
+document.getElementById("bZoom").onclick = e => { Z = Z === 1 ? 2 : 1; e.target.classList.toggle("on", Z === 2); cv.style.width = W * Z + "px"; };
+
+function frame(now) { draw(now); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
