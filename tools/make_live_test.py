@@ -397,7 +397,7 @@ Strum Division, Release Stops, Chord Window, Gate, Chord Change.
 Объективная проверка (главная): Claude делает её сам через ableton-probe (docs/LIVE_AUTOMATION.md). Руками:
 луп выключить, встать на такт 1, запись (F9), доиграть до такта 61, Stop, сохранить (Ctrl+S) и сказать
 Claude — он сверит записанные ноты со своей копией формул (python tools/check_live_recording.py).
-Проверка лупа этапа 2: луп включить, запись с такта 1, дать лупу 45-48 прокрутиться 2 раза, Stop.
+Проверка лупа этапа 2: луп включить обратно, запись с такта 1, дать лупу 45-48 прокрутиться 2 раза, Stop.
 Чек-листы: docs/owner-check-1.md (такты 1-24), docs/owner-check-2.md (25-48), docs/owner-check-3.md (49-60).
 '''
 with open(os.path.join(OUT_DIR, 'КАК ПОЛЬЗОВАТЬСЯ.txt'), 'w', encoding='utf-8', newline=chr(10)) as f:
