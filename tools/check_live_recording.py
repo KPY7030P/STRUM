@@ -11,7 +11,8 @@
 (tools/live_scenario.py). Ожидаемое считает своя короткая копия поведения STRUM на Python (независимо от
 кода плагина): рисунки слотов (вниз, вверх, глушение, пауза, часть струн), кривая TIME + SHAPE, сила
 START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»), swing, follow,
-Start (первый удар по сетке транспорта).
+Start (первый удар по сетке транспорта), генератор аккордов (Mode TYPE / SCALE, Voice GTR / PIANO,
+Voice Input).
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
 допуск — один блок Live (--block, сэмплов) на шестнадцатой со ступенью и на рампе.
@@ -76,6 +77,67 @@ def stroke_layout(st, n, tempo, lim, fol):
     return out
 
 
+def gen_voice(voice, root, ivs):
+    """Раскладка: тоника (0..11), интервалы → высоты без повторов. PIANO — от 48 + тоника, с октавой, до 6 нот.
+    GTR — 6 струн: бас-тоника на одной из трёх нижних струн ладом 0..3 (иначе — самым низким), выше по струне
+    нота аккорда в окне ладов около баса: сначала новый звук, затем ниже лад."""
+    out = []
+    def push(n):
+        if n not in out: out.append(n)
+    if voice == 1:
+        for i in ivs + [12]:
+            if len(out) < 6: push(48 + root + i)
+        return out
+    pcs = {(root + i) % 12 for i in ivs}
+    frets = [(s, (root - S.GTR_TUNING[s]) % 12) for s in range(3)]
+    low = [x for x in frets if x[1] <= 3]
+    bs, fb = low[0] if low else min(frets, key=lambda x: (x[1], x[0]))
+    lo, hi = max(0, fb - 1), max(fb, 1) + 3
+    push(S.GTR_TUNING[bs] + fb); have = {root}
+    for s in range(bs + 1, 6):
+        cand = [((10 if (S.GTR_TUNING[s] + f) % 12 in have else 0) + f, S.GTR_TUNING[s] + f)
+                for f in range(lo, hi + 1) if (S.GTR_TUNING[s] + f) % 12 in pcs]
+        if cand:
+            n = min(cand)[1]; push(n); have.add(n % 12)
+    return out
+
+
+def gen_chord(params, notes):
+    """Аккорд удара: notes — [(высота, велосити)] нажатых (6 последних). → [(высота, велосити)] по высоте.
+    Mode TYPE / SCALE — от нижней нажатой, её велосити; Mode OFF + VOICED — звуки сыгранного от нижней, велосити
+    нажатой ноты того же звука; иначе — как нажато."""
+    notes = sorted(notes)
+    mode, voiced = int(params[20]), params[25] >= 0.5
+    if not notes or (mode == 0 and not voiced): return notes
+    low, lvel = notes[0]
+    if mode == 1:
+        root, ivs = low % 12, list(S.CHORD_TYPES[int(params[21])][1])
+    elif mode == 2:
+        sc, key = S.SCALES[int(params[23])][1], int(params[22])
+        deg = max(j for j in range(7) if sc[j] <= (low - key) % 12)
+        ivs = [sc[(deg + o) % 7] + 12 * ((deg + o) // 7) - sc[deg] for o in (0, 2, 4)]
+        root = (key + sc[deg]) % 12
+    else:
+        root, ivs = low % 12, sorted({(k - low) % 12 for k, _ in notes})
+    keys = gen_voice(int(params[24]), root, ivs)
+    vel_of_pc = {}
+    for k, v in notes: vel_of_pc.setdefault(k % 12, v)
+    return sorted((k, lvel if mode else vel_of_pc[k % 12]) for k in keys)
+
+
+def self_check():
+    """Копия генератора против таблицы, снятой с макета v4 (tools/test/mockup_chords.h): список расхождений."""
+    import re
+    rows = re.findall(r'\{ (\d+), (\d+), (\d+), (\d+), (\d+), (\d+), \d+, \{ ([\d, ]+) \} \}',
+                      open(os.path.join(REPO, 'tools', 'test', 'mockup_chords.h'), encoding='utf-8').read())
+    bad = []
+    for *head, notes in rows:
+        mode, typ, key, scale, voice, note = map(int, head)
+        p = {20: mode, 21: typ, 22: key, 23: scale, 24: voice, 25: 0}
+        if [k for k, _ in gen_chord(p, [(note, 100)])] != sorted(set(map(int, notes.split(',')))): bad.append(head)
+    return bad if rows else ['таблица не прочитана']
+
+
 def simulate(quant=None):
     """Ожидаемые ноты: список (момент note-on, высота, велосити 1..127, момент note-off, ±доли humanize, ±сила).
     quant — сэмплов на долю: вход квантуется в сэмпл, как это делает хост (режим --plugin)."""
@@ -103,8 +165,9 @@ def simulate(quant=None):
         notes.append([t, key, vel, off, ht, hv])
 
     def start(t, grid, no):     # шаг no рисунка текущего слота; t = grid + оттяжка swing
-        chord = sorted(k for k, _, _ in held[-6:])
-        in_vel = {k: v for k, _, v in held}
+        gen = gen_chord(params, [(k, v) for k, _, v in held[-6:]])   # генератор: на старте удара, как параметры
+        chord = [k for k, _ in gen]
+        in_vel = dict(gen)
         if not chord:
             st['running'] = False; return
         pat, strs = S.FACTORY[int(params[14])]
@@ -316,6 +379,9 @@ def match(exp, rec, tol_at, spb_at, cut=None):
 
 
 def main():
+    bad = self_check()
+    if bad:
+        print(f'копия генератора аккордов расходится с макетом v4: {bad[:5]}'); return 1
     if PLUGIN:
         rec = plugin_output(*PLUGIN); takes = []
         print(f'мини-хост: {" ".join(PLUGIN)}')

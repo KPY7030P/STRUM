@@ -1,8 +1,9 @@
-/* core_test: ядро STRUM без CLAP. Сценарии 1-27 из docs/ARCHITECTURE.md («Как тестировать»).
+/* core_test: ядро STRUM без CLAP. Сценарии 1-31 из docs/ARCHITECTURE.md («Как тестировать»).
  * Ожидаемые моменты считаются своей копией формул (не через curve.c). Выход: 0 — всё прошло. */
 #include "../../src/strum.h"
 #include "../../src/clock.h"
 #include "../../src/state.h"
+#include "mockup_chords.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -298,15 +299,15 @@ static void test5(void)
 {
     printf("сц.5 параметры и сохранение\n");
     strum_params p; strum_params_defaults(&p);
-    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 };
-    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0 };
+    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25 };
+    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     for (int i = 0; i < STRUM_NPARAMS; ++i) {
         CHECK(p.v[i] == def[i], "дефолт id %u = %g, ждали %g", ids[i], p.v[i], def[i]);
         CHECK(strum_param_def_at(i)->id == ids[i], "id по индексу %d: %u, ждали %u", i, strum_param_def_at(i)->id, ids[i]);
         CHECK(strum_param_index(ids[i]) == i, "индекс id %u", ids[i]);
     }
     for (uint32_t id = 2; id <= 9; ++id) CHECK(strum_param_index(id) == -1, "id %u этапа 1 остался", id);
-    CHECK(strum_param_index(20) == -1 && strum_param_index(0) == -1, "неизвестный id");
+    CHECK(strum_param_index(26) == -1 && strum_param_index(0) == -1, "неизвестный id");
     {   /* Start (этап 6): список KEY, 1/16, 1/8, 1/4, BAR; текст туда и обратно */
         char b[32]; double v = -1;
         strum_param_to_text(STRUM_I_START, 4, b, sizeof b);
@@ -338,10 +339,29 @@ static void test5(void)
     strum_param_to_text(STRUM_I_SLOT, 5, buf, sizeof buf); CHECK(!strcmp(buf, "6"), "текст Slot 5: %s", buf);
     CHECK(strum_param_from_text(STRUM_I_SLOT, "8", &v) && v == 7, "из текста Slot 8");
     CHECK(!strum_param_from_text(STRUM_I_SLOT, "9", &v) && !strum_param_from_text(STRUM_I_SLOT, "12", &v), "из текста Slot 9, 12 — нет");
+    /* генератор аккордов (этап 7): списки макета v4 */
+    static const struct { int i; double v; const char *t; } gt[] = {
+        { STRUM_I_CHORD_MODE, 0, "OFF" }, { STRUM_I_CHORD_MODE, 2, "SCALE" }, { STRUM_I_CHORD_TYPE, 0, "MAJ" },
+        { STRUM_I_CHORD_TYPE, 3, "MAJ7" }, { STRUM_I_CHORD_TYPE, 9, "ADD9" }, { STRUM_I_CHORD_TYPE, 10, "5" },
+        { STRUM_I_KEY, 1, "C#" }, { STRUM_I_KEY, 11, "B" }, { STRUM_I_SCALE, 1, "MIN" }, { STRUM_I_VOICE, 1, "PIANO" },
+        { STRUM_I_VOICE_INPUT, 0, "AS PLAYED" }, { STRUM_I_VOICE_INPUT, 1, "VOICED" },
+    };
+    for (int i = 0; i < (int)(sizeof gt / sizeof gt[0]); ++i) {
+        strum_param_to_text(gt[i].i, gt[i].v, buf, sizeof buf);
+        CHECK(!strcmp(buf, gt[i].t), "текст %s %g: %s", strum_param_def_at(gt[i].i)->name, gt[i].v, buf);
+        CHECK(strum_param_from_text(gt[i].i, gt[i].t, &v) && v == gt[i].v, "из текста %s", gt[i].t);
+    }
+    CHECK(strum_param_from_text(STRUM_I_CHORD_TYPE, "maj7", &v) && v == 3 && strum_param_from_text(STRUM_I_KEY, "c", &v) &&
+          v == 0 && !strum_param_from_text(STRUM_I_KEY, "H", &v) && !strum_param_from_text(STRUM_I_VOICE, "1", &v) &&
+          strum_param_from_text(STRUM_I_CHORD_TYPE, "5", &v) && v == 10, "из текста: имя без учёта регистра; H и номер — нет");
+    CHECK(strum_param_clamp(STRUM_I_CHORD_TYPE, 11) == 10 && strum_param_clamp(STRUM_I_KEY, 12) == 11 &&
+          strum_param_clamp(STRUM_I_CHORD_MODE, -1) == 0, "обрезка генератора");
 
     /* круг сохранения с крайними значениями */
     p.v[STRUM_I_DIVISION] = 6; p.v[STRUM_I_RELEASE_STOPS] = 0; p.v[STRUM_I_GATE] = 0.05;
     p.v[STRUM_I_CHORD_WINDOW] = 50; p.v[STRUM_I_CHORD_CHANGE] = 1; p.v[STRUM_I_SLOT] = 5;
+    p.v[STRUM_I_CHORD_MODE] = 2; p.v[STRUM_I_CHORD_TYPE] = 10; p.v[STRUM_I_KEY] = 11; p.v[STRUM_I_SCALE] = 1;
+    p.v[STRUM_I_VOICE] = 1; p.v[STRUM_I_VOICE_INPUT] = 1;
     static strum_bank bk, bk2;
     bk = strum_factory_bank;
     static uint8_t b[STRUM_STATE_MAX_BYTES]; size_t len = strum_state_save(&p, &bk, b, sizeof b);
@@ -1342,6 +1362,188 @@ static void test27(void)
     expect_starts("сц.27 луп", lp, 3);
 }
 
+/* ---------- генератор аккордов (этап 7) ---------- */
+
+/* Ноты макета (mockup_chords.h) → по высоте, без повторов высоты (в MIDI одна высота на канале звучит одна). */
+static int mockup_sorted(int i, int out[7])
+{
+    int n = 0;
+    for (int k = 0; k < MOCKUP_CHORDS[i].n; ++k) {
+        int v = MOCKUP_CHORDS[i].out[k], j = n;
+        bool dup = false;
+        for (int q = 0; q < n; ++q) dup |= out[q] == v;
+        if (dup) continue;
+        while (j > 0 && out[j - 1] > v) { out[j] = out[j - 1]; --j; }
+        out[j] = v; ++n;
+    }
+    return n;
+}
+
+static int gen_keys(const strum_chordgen *g, const int *keys, const float *vel, int nk, int ch, strum_held out[6])
+{
+    static strum_chord c; chord_clear(&c);
+    for (int i = 0; i < nk; ++i) chord_press(&c, ch, keys[i], vel ? vel[i] : 0.8f);
+    return chord_current(&c, g, out);
+}
+
+#define NMOCK ((int)(sizeof MOCKUP_CHORDS / sizeof MOCKUP_CHORDS[0]))
+
+/* Таблица «клавиша → ноты»: каждый тип от 12 нот, ступени MAJ и MIN от C и A, GTR и PIANO — против макета v4.
+ * Октава клавиши не важна; канал и велосити — клавиши. */
+static void test28(void)
+{
+    printf("сц.28 генератор: таблица макета v4 (%d строк)\n", NMOCK);
+    int bad = 0, dups = 0;
+    for (int i = 0; i < NMOCK; ++i) {
+        strum_chordgen g = { MOCKUP_CHORDS[i].mode, MOCKUP_CHORDS[i].type, MOCKUP_CHORDS[i].key, MOCKUP_CHORDS[i].scale,
+                             MOCKUP_CHORDS[i].voice, STRUM_VIN_AS_PLAYED };
+        int want[7], nw = mockup_sorted(i, want);
+        dups += nw != MOCKUP_CHORDS[i].n;
+        for (int oct = -2; oct <= 2; ++oct) {
+            int key = MOCKUP_CHORDS[i].note + 12 * oct;
+            float vel = 0.3f;
+            strum_held h[6]; int n = gen_keys(&g, &key, &vel, 1, 5, h);
+            bool ok = n == nw;
+            for (int k = 0; ok && k < n; ++k) ok = h[k].key == want[k] && h[k].ch == 5 && h[k].vel == 0.3f;
+            if (!ok && bad++ < 8) {
+                printf("  строка %d (mode %d type %d key %d scale %d voice %d), клавиша %d: получили", i, g.mode, g.type,
+                       g.key, g.scale, g.voice, key);
+                for (int k = 0; k < n; ++k) printf(" %d", h[k].key);
+                printf(", ждали");
+                for (int k = 0; k < nw; ++k) printf(" %d", want[k]);
+                printf("\n");
+            }
+        }
+    }
+    CHECK(bad == 0, "сц.28: расхождений с макетом %d", bad);
+    CHECK(dups == 4, "сц.28: строк с повтором высоты у макета %d, ждали 4 (E и A SUS2, E SUS4, E 5 на GTR)", dups);
+    /* ступени по смыслу: в C MAJ — C Dm Em F G Am Bdim, в A MIN — Am Bdim C Dm Em F G */
+    static const int deg_of[2][7] = { { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 } };
+    static const int want_root[2][7] = { { 0, 2, 4, 5, 7, 9, 11 }, { 9, 11, 0, 2, 4, 5, 7 } };
+    static const int want_third[2][7] = { { 4, 3, 3, 4, 4, 3, 3 }, { 3, 3, 4, 3, 3, 4, 4 } };
+    static const int want_fifth[2][7] = { { 7, 7, 7, 7, 7, 7, 6 }, { 7, 6, 7, 7, 7, 7, 7 } };
+    for (int sc = 0; sc < 2; ++sc) {
+        strum_chordgen g = { STRUM_CG_SCALE, 0, sc ? 9 : 0, sc, STRUM_VOICE_PIANO, 0 };
+        for (int d = 0; d < 7; ++d) {
+            int root, ivs[4], key = 60 + (g.key + deg_of[sc][d]) % 12;
+            int n = chordgen_spec(&g, key, &root, ivs);
+            CHECK(n == 3 && root == want_root[sc][d] && ivs[1] == want_third[sc][d] && ivs[2] == want_fifth[sc][d],
+                  "сц.28: %s, ступень %d: тоника %d, %d %d", sc ? "A MIN" : "C MAJ", d + 1, root, ivs[1], ivs[2]);
+        }
+    }
+}
+
+/* В бою: Mode TYPE, одна клавиша, 1/4, 120 BPM — удары вниз и вверх по нотам генератора; Follow — по велосити
+ * клавиши; вторая клавиша выше не меняет аккорд (он от нижней). */
+static void test29(void)
+{
+    printf("сц.29 генератор в бою: TYPE MIN7 от A, GTR и PIANO, Follow 100\n");
+    for (int v = 0; v < 2; ++v) {
+        strum_chordgen g = { STRUM_CG_TYPE, 4, 0, 0, v, 0 };
+        strum_held h[6]; int key = 57; int nk = gen_keys(&g, &key, NULL, 1, 0, h);
+        int keys[6]; for (int k = 0; k < nk; ++k) keys[k] = h[k].key;
+        char what[64]; snprintf(what, sizeof what, "сц.29 %s", v ? "PIANO" : "GTR");
+        ev e[8]; int n = 0;
+        e[n++] = (ev){ 0, EV_ON, 57, 0.5, 0, 0 };
+        e[n++] = (ev){ 0.75, EV_ON, 76, 0.9, 0, 0 };         /* выше нижней: аккорд тот же, велосити — нижней */
+        e[n++] = (ev){ 2, EV_OFF, 57, 0, 0, 0 }; e[n++] = (ev){ 2, EV_OFF, 76, 0, 0, 0 };
+        scen s; scen_init(&s, 120, e, n, 3);
+        scen_param(&s, STRUM_P_DIVISION, 2); scen_param(&s, STRUM_P_FOLLOW, 100);
+        scen_param(&s, STRUM_P_CHORD_MODE, STRUM_CG_TYPE); scen_param(&s, STRUM_P_CHORD_TYPE, 4);
+        scen_param(&s, STRUM_P_VOICE, v);
+        run(&s);
+        float inv[6]; for (int k = 0; k < 6; ++k) inv[k] = 0.5f;
+        int want = 0;
+        for (int j = 0; j < 4; ++j)
+            want += expect_feel(what, 120, keys, nk, &strum_factory_bank.slot[0].step[j & 1], j * 0.5, 0.5, 1.0, inv);
+        CHECK(count_on(0, 3, 120) == want && want == 4 * nk, "%s: note-on %d, ждали %d", what, count_on(0, 3, 120), want);
+        check_pairs(what);
+    }
+}
+
+/* Voice Input: при MODE OFF сыгранный аккорд — как нажат (AS PLAYED) или по VOICE (VOICED); при TYPE и SCALE
+ * Voice Input не действует. VOICED берёт звуки сыгранного от нижней ноты; нота берёт велосити и канал нажатой ноты
+ * того же звука. */
+static void test30(void)
+{
+    printf("сц.30 Voice Input\n");
+    static const int CM[] = { 60, 64, 67 };               /* C E G в любой октаве — как C MAJ генератора */
+    static const float VEL[] = { 0.2f, 0.5f, 0.9f };
+    strum_held h[6]; int n;
+    strum_chordgen g = { STRUM_CG_OFF, 0, 0, 0, STRUM_VOICE_GTR, STRUM_VIN_AS_PLAYED };
+    n = gen_keys(&g, CM, VEL, 3, 2, h);
+    CHECK(n == 3 && h[0].key == 60 && h[1].key == 64 && h[2].key == 67 && h[1].vel == 0.5f, "сц.30: AS PLAYED — как нажат");
+    for (int v = 0; v < 2; ++v) {
+        g.voice = v; g.input = STRUM_VIN_VOICED;
+        n = gen_keys(&g, CM, VEL, 3, 2, h);
+        strum_chordgen t = { STRUM_CG_TYPE, 0, 0, 0, v, 0 };
+        strum_held w[6]; int key = 48; int nw = gen_keys(&t, &key, NULL, 1, 2, w);
+        bool ok = n == nw;
+        for (int k = 0; ok && k < n; ++k) {
+            int pc = h[k].key % 12;
+            ok = h[k].key == w[k].key && h[k].ch == 2 && h[k].vel == VEL[pc == 0 ? 0 : pc == 4 ? 1 : 2];
+        }
+        CHECK(ok, "сц.30: VOICED %s — как C MAJ генератора, велосити по звуку", v ? "PIANO" : "GTR");
+    }
+    /* C E G A, нижняя — C: звуки C E G A; PIANO: 48 52 55 57 60 */
+    {
+        static const int K[] = { 64, 69, 60, 67 };
+        g.voice = STRUM_VOICE_PIANO; g.input = STRUM_VIN_VOICED;
+        n = gen_keys(&g, K, NULL, 4, 0, h);
+        CHECK(n == 5 && h[0].key == 48 && h[1].key == 52 && h[2].key == 55 && h[3].key == 57 && h[4].key == 60,
+              "сц.30: VOICED PIANO из C E G A: %d нот", n);
+    }
+    /* 6 разных звуков: PIANO отбрасывает октаву (не больше 6 нот) */
+    {
+        static const int K[] = { 60, 62, 64, 65, 67, 69 };
+        n = gen_keys(&g, K, NULL, 6, 0, h);
+        CHECK(n == 6 && h[0].key == 48 && h[5].key == 57, "сц.30: VOICED PIANO из 6 звуков: %d нот", n);
+    }
+    /* при TYPE Voice Input не действует: аккорд от нижней нажатой */
+    for (int in = 0; in < 2; ++in) {
+        strum_chordgen t = { STRUM_CG_TYPE, 1, 0, 0, STRUM_VOICE_GTR, in };
+        n = gen_keys(&t, CM, VEL, 3, 0, h);
+        CHECK(n == 5 && h[0].key == 48 && h[0].vel == 0.2f, "сц.30: TYPE MIN от нижней C (Voice Input %d): %d нот", in, n);
+    }
+    /* в бою: Voice Input лентой посреди аккорда — следующий удар раскладывается */
+    {
+        ev e[12]; int m = 0;
+        for (int i = 0; i < 3; ++i) { e[m++] = (ev){ 0, EV_ON, CM[i], 0.8, 0, 0 }; e[m++] = (ev){ 2, EV_OFF, CM[i], 0, 0, 0 }; }
+        e[m++] = (ev){ 1, EV_PARAM, 0, 1, STRUM_P_VOICE_INPUT, 0 };
+        scen s; scen_init(&s, 120, e, m, 3); scen_param(&s, STRUM_P_DIVISION, 2);
+        run(&s);
+        CHECK(count_on(0, 1, 120) == 6 && count_on(1, 2, 120) == 10, "сц.30 лента Voice Input: до 1 — %d нот (ждали 6), "
+              "после — %d (ждали 10: 2 удара по 5 струн GTR C)", count_on(0, 1, 120), count_on(1, 2, 120));
+        check_pairs("сц.30 лента Voice Input");
+    }
+}
+
+/* Смена Mode посреди цикла: бой не останавливается, сетка идёт, следующий удар — по новому генератору. */
+static void test31(void)
+{
+    printf("сц.31 смена Mode посреди цикла\n");
+    ev e[8]; int n = 0;
+    e[n++] = (ev){ 0, EV_ON, 48, 0.8, 0, 0 };
+    e[n++] = (ev){ 1, EV_PARAM, 0, STRUM_CG_TYPE, STRUM_P_CHORD_MODE, 0 };       /* в сэмпл удара: уже действует */
+    e[n++] = (ev){ 2, EV_PARAM, 0, STRUM_VOICE_PIANO, STRUM_P_VOICE, 0 };
+    e[n++] = (ev){ 3, EV_PARAM, 0, STRUM_CG_SCALE, STRUM_P_CHORD_MODE, 0 };
+    e[n++] = (ev){ 3, EV_PARAM, 0, 2, STRUM_P_KEY, 0 };    /* D MAJ: C вне гаммы — ступень ниже, B MIN */
+    e[n++] = (ev){ 3.75, EV_PARAM, 0, STRUM_CG_OFF, STRUM_P_CHORD_MODE, 0 };   /* между ударами */
+    e[n++] = (ev){ 5, EV_OFF, 48, 0, 0, 0 };
+    scen s; scen_init(&s, 120, e, n, 6); scen_param(&s, STRUM_P_DIVISION, 2);
+    run(&s);
+    static const int GC[] = { 48, 52, 60, 64, 67 }, PC_[] = { 48, 52, 55, 60 }, PB[] = { 59, 62, 66, 71 }, ONE[] = { 48 };
+    const strum_step *d = &strum_factory_bank.slot[0].step[0], *u = &strum_factory_bank.slot[0].step[1];
+    int want = 0;
+    want += expect_feel("сц.31 OFF", 120, ONE, 1, d, 0, 0.5, 0, NULL) + expect_feel("сц.31 OFF", 120, ONE, 1, u, 0.5, 0.5, 0, NULL);
+    want += expect_feel("сц.31 TYPE GTR", 120, GC, 5, d, 1, 0.5, 0, NULL) + expect_feel("сц.31 TYPE GTR", 120, GC, 5, u, 1.5, 0.5, 0, NULL);
+    want += expect_feel("сц.31 TYPE PIANO", 120, PC_, 4, d, 2, 0.5, 0, NULL) + expect_feel("сц.31 TYPE PIANO", 120, PC_, 4, u, 2.5, 0.5, 0, NULL);
+    want += expect_feel("сц.31 SCALE D", 120, PB, 4, d, 3, 0.5, 0, NULL) + expect_feel("сц.31 SCALE D", 120, PB, 4, u, 3.5, 0.5, 0, NULL);
+    for (int j = 8; j < 10; ++j) want += expect_feel("сц.31 OFF снова", 120, ONE, 1, j & 1 ? u : d, j * 0.5, 0.5, 0, NULL);
+    CHECK(count_on(0, 6, 120) == want, "сц.31: note-on %d, ждали %d", count_on(0, 6, 120), want);
+    check_pairs("сц.31");
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -1352,7 +1554,7 @@ int main(void)
     test14(); test15(); test16(0); test16(1);
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
-    test27();
+    test27(); test28(); test29(); test30(); test31();
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
     if (g_fail) printf("ошибок: %d\n", g_fail);
     return g_fail ? 1 : 0;

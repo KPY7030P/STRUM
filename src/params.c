@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include "chordgen.h"
 
 /* Список Division утверждён навсегда (docs/DECISIONS.md): новые пункты — только в конец. */
 const char *const strum_division_names[STRUM_DIVISION_ITEMS] = {
@@ -28,7 +29,32 @@ static const strum_param_def k_params[STRUM_NPARAMS] = {   /* порядок —
     { STRUM_P_HUM_V,         "Hum V",          STRUM_PK_FLOAT,    0,  40,   0 },   /* ± сила */
     { STRUM_P_FOLLOW,        "Follow",         STRUM_PK_FLOAT,    0, 100,   0 },   /* % */
     { STRUM_P_START,         "Start",          STRUM_PK_ENUM,     0,   4,   0 },   /* KEY, 1/16, 1/8, 1/4, BAR */
+    /* генератор аккордов (этап 7), списки — макет v4, только дописывать в конец */
+    { STRUM_P_CHORD_MODE,    "Chord Mode",     STRUM_PK_ENUM,     0,   2,   0 },   /* OFF TYPE SCALE */
+    { STRUM_P_CHORD_TYPE,    "Chord Type",     STRUM_PK_ENUM,     0,  10,   0 },   /* MAJ … 5 */
+    { STRUM_P_KEY,           "Key",            STRUM_PK_ENUM,     0,  11,   0 },   /* C … B */
+    { STRUM_P_SCALE,         "Scale",          STRUM_PK_ENUM,     0,   1,   0 },   /* MAJ MIN */
+    { STRUM_P_VOICE,         "Voice",          STRUM_PK_ENUM,     0,   1,   0 },   /* GTR PIANO */
+    { STRUM_P_VOICE_INPUT,   "Voice Input",    STRUM_PK_ENUM,     0,   1,   0 },   /* AS PLAYED, VOICED */
 };
+
+static const char *const k_mode_names[3] = { "OFF", "TYPE", "SCALE" };
+static const char *const k_voice_names[2] = { "GTR", "PIANO" };
+static const char *const k_vin_names[2] = { "AS PLAYED", "VOICED" };
+
+/* Список параметра-списка с текстами (генератор аккордов); NULL — у параметра свой текст. */
+static const char *const *item_names(uint32_t id, int *n)
+{
+    switch (id) {
+    case STRUM_P_CHORD_MODE:  *n = 3; return k_mode_names;
+    case STRUM_P_CHORD_TYPE:  *n = STRUM_CHORD_TYPES; return strum_chord_type_names;
+    case STRUM_P_KEY:         *n = 12; return strum_key_names;
+    case STRUM_P_SCALE:       *n = STRUM_SCALES; return strum_scale_names;
+    case STRUM_P_VOICE:       *n = 2; return k_voice_names;
+    case STRUM_P_VOICE_INPUT: *n = 2; return k_vin_names;
+    default:                  *n = 0; return NULL;
+    }
+}
 
 const strum_param_def *strum_param_def_at(int index)
 {
@@ -69,6 +95,8 @@ void strum_param_to_text(int index, double v, char *buf, size_t cap)
     const strum_param_def *d = strum_param_def_at(index);
     if (!d || cap == 0) { if (cap) buf[0] = 0; return; }
     v = strum_param_clamp(index, v);
+    int ni; const char *const *names = item_names(d->id, &ni);
+    if (names) { snprintf(buf, cap, "%s", names[(int)v]); return; }
     switch (d->id) {
     case STRUM_P_DIVISION:      snprintf(buf, cap, "%s", strum_division_names[(int)v]); break;
     case STRUM_P_RELEASE_STOPS: snprintf(buf, cap, "%s", v >= 0.5 ? "On" : "Off"); break;
@@ -91,6 +119,15 @@ bool strum_param_from_text(int index, const char *s, double *out)
     const strum_param_def *d = strum_param_def_at(index);
     if (!d || !s) return false;
     while (isspace((unsigned char)*s)) ++s;
+    int ni; const char *const *names = item_names(d->id, &ni);
+    if (names) {                                             /* только имя пункта, без учёта регистра */
+        for (int i = 0; i < ni; ++i) {
+            size_t n = strlen(names[i]), k = 0;
+            while (k < n && s[k] && toupper((unsigned char)s[k]) == names[i][k]) ++k;
+            if (k == n && !isalnum((unsigned char)s[n]) && s[n] != '#') { *out = i; return true; }
+        }
+        return false;
+    }
     if (d->id == STRUM_P_DIVISION) {
         for (int i = 0; i < STRUM_DIVISION_ITEMS; ++i) {
             size_t n = strlen(strum_division_names[i]);

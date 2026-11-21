@@ -6,7 +6,7 @@
 #include <stdbool.h>
 
 /* id стабильны навсегда: удалённый id не отдаётся (2-9 — кривые и силы этапа 1, ушли в этапе 3).
- * Следующий свободный — 20 (20-25 занял генератор аккордов этапа 7). */
+ * 19 — Start (этап 6), 20-25 — генератор аккордов (этап 7). Следующий свободный — 26. */
 enum {
     STRUM_P_DIVISION      = 1,
     STRUM_P_RELEASE_STOPS = 10,
@@ -19,6 +19,12 @@ enum {
     STRUM_P_HUM_V         = 17,
     STRUM_P_FOLLOW        = 18,
     STRUM_P_START         = 19,
+    STRUM_P_CHORD_MODE    = 20,   /* генератор аккордов (этап 7) */
+    STRUM_P_CHORD_TYPE    = 21,
+    STRUM_P_KEY           = 22,
+    STRUM_P_SCALE         = 23,
+    STRUM_P_VOICE         = 24,
+    STRUM_P_VOICE_INPUT   = 25,
 };
 
 /* Индексы таблицы (порядок на панели устройства). Значения strum_params — по индексу. */
@@ -34,6 +40,12 @@ enum {
     STRUM_I_HUM_V,
     STRUM_I_FOLLOW,
     STRUM_I_START,
+    STRUM_I_CHORD_MODE,
+    STRUM_I_CHORD_TYPE,
+    STRUM_I_KEY,
+    STRUM_I_SCALE,
+    STRUM_I_VOICE,
+    STRUM_I_VOICE_INPUT,
     STRUM_NPARAMS
 };
 

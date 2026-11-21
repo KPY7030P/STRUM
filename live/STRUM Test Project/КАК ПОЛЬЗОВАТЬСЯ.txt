@@ -11,10 +11,11 @@
 
 Если в MIDI From не стоит STRUM: выбрать вручную (оба поля «STRUM»), сохранить, сказать Claude.
 
-Панель устройства STRUM (стрелка в заголовке устройства) сразу показывает 11 параметров, без Configure:
-Strum Division, Release Stops, Chord Window, Gate, Chord Change, Slot, Swing, Hum T, Hum V, Follow, Start.
+Панель устройства STRUM (стрелка в заголовке устройства) сразу показывает 17 параметров, без Configure:
+Strum Division, Release Stops, Chord Window, Gate, Chord Change, Slot, Swing, Hum T, Hum V, Follow, Start,
+Chord Mode, Chord Type, Key, Scale, Voice, Voice Input.
 Ленты автоматизации STRUM на дорожке 1: Strum Division, Release Stops, Gate, Chord Change, Slot, Swing, Hum T,
-Hum V, Follow, Start. Лента темпа — на Main.
+Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Лента темпа — на Main.
 
 Таймлайн (Arrangement, Tab), Play с 1-го такта. Этап 1, такты 1-24, темп 70:
   такты 1-2    аккорд из 5 нот на такт, 1/2: вниз 1.1, вверх 1.2, вниз 1.3, вверх 1.4; на 2.1 повтора нет
@@ -70,10 +71,19 @@ Hum V, Follow, Start. Лента темпа — на Main.
                на 1/64 позже доли 99.2 — сразу, дальше по долям; на 1/16 позже доли 100.2 — ждёт доли 100.3
   такты 101-104 Start BAR: на 1/64 позже 101.1 — сразу; за 1/32 до такта 102.1 — на 102.1;
                за 1/32 до доли 102.4 и на 1/16 позже доли 103.4 — ждут следующего такта (103.1, 104.1)
+Этап 7, такты 105-116: генератор аккордов, одна клавиша — аккорд, 1/4, темп 70
+  такты 105-108  Mode TYPE, Voice GTR, по клавише на такт: C -> C MAJ, A -> A MIN, G -> G 7, D -> D SUS4
+                 (аккорд разложен как гитарная аппликатура, бас — тоника)
+  такты 109-110  Mode SCALE, Key C, Scale MAJ, GTR: клавиши C D E F G A B C по доле —
+                 C, Dm, Em, F, G, Am, Bdim, C
+  такты 111-112  то же, Voice PIANO: те же аккорды плотно, в одной октаве с удвоенной тоникой
+  такты 113-114  Mode SCALE, Key A, Scale MIN, GTR: клавиши A B C D E F G A по доле — Am, Bdim, C, Dm, Em, F, G, Am
+  такт 115       Mode OFF, Voice Input VOICED, GTR: сыгранный C (C3 E3 G3) звучит гитарным C, как в такте 105
+  такт 116       то же, Voice PIANO: сыгранный Am (A2 C3 E3) звучит плотно от A
 Объективная проверка (главная): Claude делает её сам через ableton-probe (docs/LIVE_AUTOMATION.md). Руками:
-луп выключить, встать на такт 1, запись (F9), доиграть до такта 105, Stop, сохранить (Ctrl+S) и сказать
+луп выключить, встать на такт 1, запись (F9), доиграть до такта 117, Stop, сохранить (Ctrl+S) и сказать
 Claude — он сверит записанные ноты со своей копией формул (python tools/check_live_recording.py).
 Проверка лупа этапа 2: луп включить обратно, запись с такта 1, дать лупу 45-48 прокрутиться 2 раза, Stop.
 Чек-листы: docs/owner-check-1.md (такты 1-24), docs/owner-check-2.md (25-48), docs/owner-check-3.md (49-60),
 docs/owner-check-4.md (61-76),
-docs/owner-check-5.md (77-92), docs/owner-check-6.md (93-104).
+docs/owner-check-5.md (77-92), docs/owner-check-6.md (93-104), docs/owner-check-7.md (105-116).
