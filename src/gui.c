@@ -116,9 +116,11 @@ struct strum_gui {
     struct {
         bool    on, begun, dirty_sent;
         elem    el;
-        int     y0, slot;            /* слот на начале протяжки: сменился (лента) — протяжка удара брошена */
+        int     x0, y0, slot;        /* слот на начале протяжки: сменился (лента) — протяжка удара брошена */
         double  v0;
         double  base[STRUM_STEPS];   /* поле у всех шагов на начале протяжки (LINK) */
+        int     sf2;                 /* лента: поле по горизонтали (TIME), 0 — нет (этап 9) */
+        double  v02, base2[STRUM_STEPS];
         unsigned load_version;       /* state.load посреди протяжки: удар — бросить, параметр — закрыть END */
     } drag;
     struct { bool on; elem el; char text[8]; bool bad; HWND prev_focus; } entry;
@@ -288,7 +290,7 @@ static void cell_name(cellref r, char *buf, size_t cap)
 static bool same_ref(cellref a, cellref b) { return a.ck == b.ck && a.id == b.id; }
 static bool same_elem(elem a, elem b)
 {
-    return a.kind == b.kind && a.i == b.i && (a.kind != E_CELL || same_ref(a.r, b.r));
+    return a.kind == b.kind && a.i == b.i && ((a.kind != E_CELL && a.kind != E_LANE) || same_ref(a.r, b.r));
 }
 
 /* Ячейки открытой вкладки: та же функция для рисования и для попадания мыши. */
@@ -448,6 +450,44 @@ static void note_name(int key, char buf[4])
     buf[3] = 0;
 }
 
+/* Что правит мышь на ленте в шаге j (этап 9, ui-concept 4.5): нота первой струны удара — START, последней — END,
+ * остальное место шага — SHAPE (вверх-вниз) и TIME (влево-вправо); глушение — VEL (START); пауза — ничего (-1).
+ * Нота — её столбик ±4 px по x и полоса её струны ±9 px по y: при TIME 0 все ноты на одной вертикали, и середина
+ * между первой и последней струной остаётся для SHAPE и TIME. */
+static int lane_zone(strum_gui *g, int j, int x, int y)
+{
+    const strum_pattern *pt = cur_pat(g);
+    int len = pat_len(pt);
+    const strum_step *sp = &pt->step[j];
+    if (sp->type == STRUM_STEP_REST) return -1;
+    if (sp->type == STRUM_STEP_X) return STRUM_SF_START;
+    lanegeo lg;
+    lane_geo(g, &lg, len);
+    int str[6]; double off[6], nl; float vel[6];
+    int m = lane_stroke(g, &lg, sp, j, str, off, vel, &nl);
+    if (m > 1)
+        for (int e = 0; e < 2; ++e) {
+            int k = e ? m - 1 : 0, cx = lg.xs[j] + 2 + (int)lround(off[k] * lg.u) + 1;
+            if (abs(x - cx) <= 4 && abs(y - row_y(str[k])) <= 9) return e ? STRUM_SF_END : STRUM_SF_START;
+        }
+    return STRUM_SF_SHAPE;                     /* и TIME по горизонтали */
+}
+
+/* Удар шага j кончается правее своей колонки (swing даёт чётному шагу окно до 4/3 шага): мышь над его нотами в
+ * колонке j + 1 — всё ещё шаг j. true — x в пределах нот шага j (±4 px). */
+static bool lane_owns(strum_gui *g, int j, int x)
+{
+    const strum_pattern *pt = cur_pat(g);
+    const strum_step *sp = &pt->step[j];
+    if (sp->type == STRUM_STEP_REST) return false;
+    lanegeo lg;
+    lane_geo(g, &lg, pat_len(pt));
+    int str[6]; double off[6], nl; float vel[6];
+    int m = lane_stroke(g, &lg, sp, j, str, off, vel, &nl);
+    for (int k = 0; k < m; ++k) if (abs(x - (lg.xs[j] + 2 + (int)lround(off[k] * lg.u) + 1)) <= 4) return true;
+    return false;
+}
+
 /* ---------- рисование ---------- */
 
 static uint32_t *g_px;   /* буфер текущего кадра (рисует только главный поток) */
@@ -590,7 +630,7 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
         for (int k = 0; k < m; ++k) {
             if (sp->type == STRUM_STEP_X || vel[k] <= 0) continue;
             int px = lg->xs[j] + 2 + (int)lround(off[k] * lg->u), y = row_y(str[k]);
-            int h = 2 + (int)lround(vel[k] / 127.0 * 13), top = y + 1 - h;   /* столбик на струне (вопрос (в)) */
+            int h = 2 + (int)lround(vel[k] / 127.0 * 13), top = y - h / 2;   /* по центру струны (решение (в)) */
             if (hw >= 1) fill(px + 1 - hw, top, 2 * hw + 1, h, dc[DK]);       /* разброс HUM T — ширина */
             uint32_t c = lv->flash[str[k]] > 0.5f ? C_LIT : j == sel ? dc[HI] : dc[MID];
             if (j == lv->cut_step && (lv->cut_rows >> str[k] & 1)) rim(px, top, 3, h, dc[MID]);   /* отменена */
@@ -625,7 +665,8 @@ static void draw_cell(strum_gui *g, const cellbox *b, int dir)
 {
     char buf[24], lb[16];
     bool editing = g->entry.on && g->entry.el.kind == E_CELL && same_ref(g->entry.el.r, b->r);
-    bool dragging = g->drag.on && g->drag.el.kind == E_CELL && same_ref(g->drag.el.r, b->r);
+    bool dragging = g->drag.on && (same_ref(g->drag.el.r, b->r) ||
+                                   (g->drag.sf2 && same_ref((cellref){ CK_FIELD, g->drag.sf2 }, b->r)));
     bool h = g->hover.kind == E_CELL && same_ref(g->hover.r, b->r) && !b->off;
     const uint32_t *dc = dir >= 0 ? k_dir[dir] : NULL;
     fill(b->x, b->y, b->w, b->h, editing ? C_EDIT : C_CELL);
@@ -752,6 +793,8 @@ static elem hit(strum_gui *g, int x, int y)
         if (j < 0) j = 0;
         if (j >= len) j = len - 1;
         e.kind = y < LY ? E_STEP : E_LANE; e.i = j;
+        if (e.kind == E_LANE && j > 0 && lane_owns(g, j - 1, x)) e.i = j = j - 1;
+        if (e.kind == E_LANE) { int z = lane_zone(g, j, x, y); e.r = (cellref){ z < 0 ? -1 : CK_FIELD, z < 0 ? 0 : z }; }
         return e;
     }
     int tx = 8;
@@ -800,7 +843,13 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
     if (g->drag.on) {
         cell_name(g->drag.el.r, nm, sizeof nm);
         cell_text(g, g->drag.el.r, cell_value(g, g->drag.el.r), v, sizeof v);
-        snprintf(buf, cap, "%s %s", nm, v);
+        int n = snprintf(buf, cap, "%s %s", nm, v);
+        if (g->drag.sf2 && n > 0 && (size_t)n < cap) {
+            cellref r2 = { CK_FIELD, g->drag.sf2 };
+            cell_name(r2, nm, sizeof nm);
+            cell_text(g, r2, cell_value(g, r2), v, sizeof v);
+            snprintf(buf + n, cap - (size_t)n, "  %s %s", nm, v);
+        }
         return;
     }
     const elem *e = &g->hover;
@@ -827,10 +876,19 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
         break;
     }
     case E_STEP:
-    case E_LANE:
-        snprintf(buf, cap, "STEP %d %s. CLICK: SELECT%s", e->i + 1, k_dir_name[pt->step[e->i].type],
-                 e->kind == E_STEP ? ", AGAIN: CHANGE TYPE" : "");
+        snprintf(buf, cap, "STEP %d %s. CLICK: SELECT, AGAIN: CHANGE TYPE", e->i + 1, k_dir_name[pt->step[e->i].type]);
         break;
+    case E_LANE: {
+        const strum_step *sp = &pt->step[e->i];
+        if (e->r.ck != CK_FIELD) { snprintf(buf, cap, "STEP %d %s. CLICK: SELECT", e->i + 1, k_dir_name[sp->type]); break; }
+        if (e->r.id == STRUM_SF_SHAPE)
+            snprintf(buf, cap, "STEP %d: SHAPE %.0f  TIME %.0f. DRAG: UP/DOWN SHAPE, LEFT/RIGHT TIME", e->i + 1,
+                     sp->st.shape, sp->st.time_ms);
+        else
+            snprintf(buf, cap, "STEP %d: %s %.0f. DRAG UP/DOWN. DOUBLE-CLICK: DEFAULT", e->i + 1,
+                     field_label(e->r.id, sp->type), fget(sp, e->r.id));
+        break;
+    }
     case E_LEN:
         snprintf(buf, cap, e->i > 0 ? "STEPS IN THIS SLOT: %d. ADD ONE" : "STEPS IN THIS SLOT: %d. REMOVE THE LAST", len);
         break;
@@ -976,7 +1034,7 @@ static bool drag_valid(strum_gui *g)
     return true;
 }
 
-static void drag_move(strum_gui *g, int y, bool fine)
+static void drag_move(strum_gui *g, int x, int y, bool fine)
 {
     if (!drag_valid(g)) return;
     double dy = (g->drag.y0 - y) * (fine ? 0.2 : 1.0);
@@ -990,6 +1048,13 @@ static void drag_move(strum_gui *g, int y, bool fine)
         redraw(g);
     } else if (r.ck == CK_FIELD) {
         if (field_edit(g, r.id, g->drag.base, g->drag.v0 + dy * fppx(r.id), !g->drag.dirty_sent)) g->drag.dirty_sent = true;
+        if (g->drag.sf2) {                              /* лента: TIME по горизонтали, 0.5 мс на 1 px (макет v4) */
+            char st[sizeof g->stuck];
+            memcpy(st, g->stuck, sizeof st);
+            double dx = (x - g->drag.x0) * (fine ? 0.2 : 1.0);
+            if (field_edit(g, g->drag.sf2, g->drag.base2, g->drag.v02 + dx * 0.5, !g->drag.dirty_sent)) g->drag.dirty_sent = true;
+            if (!g->stuck[0]) memcpy(g->stuck, st, sizeof st);
+        }
     }
 }
 
@@ -1070,6 +1135,19 @@ static void bank_file(strum_gui *g, bool save)
 
 /* ---------- мышь ---------- */
 
+/* Протяжка ячейки или удара на ленте: el.r — поле по вертикали, sf2 — по горизонтали (только лента). */
+static void drag_start(strum_gui *g, elem e, int x, int y, int sf2)
+{
+    g->drag.on = true; g->drag.begun = false; g->drag.dirty_sent = false;
+    g->drag.el = e; g->drag.x0 = x; g->drag.y0 = y; g->drag.v0 = cell_value(g, e.r); g->drag.slot = cur_slot(g);
+    g->drag.load_version = *g->m.load_version;
+    g->drag.sf2 = sf2;
+    if (e.r.ck == CK_FIELD) field_base(g, e.r.id, g->drag.base);
+    if (sf2) { g->drag.v02 = cell_value(g, (cellref){ CK_FIELD, sf2 }); field_base(g, sf2, g->drag.base2); }
+    if (g->wnd) SetCapture(g->wnd);
+    redraw(g);
+}
+
 static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
 {
     entry_close(g, true);                               /* щелчок мимо ввода — принять */
@@ -1111,7 +1189,17 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
         g->m.view->sel = e.i; g->m.view->tab = STRUM_TAB_STROKE;
         redraw(g);
         break;
-    case E_LANE: g->m.view->sel = e.i; g->m.view->tab = STRUM_TAB_STROKE; redraw(g); break;
+    case E_LANE:                                        /* выбрать шаг; за удар — правка (этап 9) */
+        g->m.view->sel = e.i; g->m.view->tab = STRUM_TAB_STROKE;
+        redraw(g);
+        if (e.r.ck != CK_FIELD) break;
+        if (again) {                                    /* двойной щелчок — поля под мышью по умолчанию */
+            cell_default(g, e.r);
+            if (e.r.id == STRUM_SF_SHAPE) cell_default(g, (cellref){ CK_FIELD, STRUM_SF_TIME });
+            break;
+        }
+        drag_start(g, e, x, y, e.r.id == STRUM_SF_SHAPE ? STRUM_SF_TIME : 0);
+        break;
     case E_LEN: {
         int nl = len + e.i;
         if (nl < 1 || nl > STRUM_STEPS) break;
@@ -1130,14 +1218,7 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
             double lo, hi, v = cell_value(g, e.r) + 1;
             list_range(e.r, &lo, &hi);
             set_cell(g, e.r, v > hi ? lo : v);
-        } else {
-            g->drag.on = true; g->drag.begun = false; g->drag.dirty_sent = false;
-            g->drag.el = e; g->drag.y0 = y; g->drag.v0 = cell_value(g, e.r); g->drag.slot = cur_slot(g);
-            g->drag.load_version = *g->m.load_version;
-            if (e.r.ck == CK_FIELD) field_base(g, e.r.id, g->drag.base);
-            if (g->wnd) SetCapture(g->wnd);
-            redraw(g);
-        }
+        } else drag_start(g, e, x, y, 0);
         break;
     default: break;
     }
@@ -1181,7 +1262,7 @@ static void on_right(strum_gui *g, int x, int y)
 
 static void on_move(strum_gui *g, int x, int y, bool shift)
 {
-    if (g->drag.on) { drag_move(g, y, shift); return; }
+    if (g->drag.on) { drag_move(g, x, y, shift); return; }
     elem e = (x >= 0 && y >= 0 && x < W && y < H) ? hit(g, x, y) : (elem){ E_NONE, 0, { 0, 0 } };
     if (!same_elem(e, g->hover)) { g->hover = e; g->stuck[0] = 0; redraw(g); }
 }
@@ -1295,8 +1376,11 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) {
-            bool ns = g->drag.on || (g->hover.kind == E_CELL && !cell_is_list(g->hover.r));
-            SetCursor(LoadCursor(NULL, ns ? IDC_SIZENS : IDC_ARROW));
+            bool lane = g->drag.on ? g->drag.el.kind == E_LANE : g->hover.kind == E_LANE && g->hover.r.ck == CK_FIELD;
+            int sf = g->drag.on ? g->drag.el.r.id : g->hover.r.id;
+            bool ns = g->drag.on || (g->hover.kind == E_CELL && !cell_is_list(g->hover.r)) || lane;
+            bool all = lane && sf == STRUM_SF_SHAPE;      /* SHAPE и TIME — во все стороны */
+            SetCursor(LoadCursor(NULL, all ? IDC_SIZEALL : ns ? IDC_SIZENS : IDC_ARROW));
             return TRUE;
         }
         break;
