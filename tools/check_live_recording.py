@@ -61,8 +61,8 @@ def simulate(quant=None):
     """Ожидаемые ноты: список (момент note-on, высота, велосити 1..127, момент note-off).
     quant — сэмплов на долю: вход квантуется в сэмпл, как это делает хост (режим --plugin)."""
     q = (lambda t: F(round(t * quant)) / quant) if quant else (lambda t: t)
-    # темп на старте удара: мини-хост играет весь сценарий в S.TEMPO, Live — по карте темпа
-    tempo = (lambda t: F(S.TEMPO)) if quant else S.tempo_at
+    # темп на старте удара: мини-хост играет весь сценарий в S.TEMPO, Live — по карте темпа кусками по 1/4 доли
+    tempo = (lambda t: F(S.TEMPO)) if quant else S.live_tempo_at
     params = {pid: p[3] for pid, p in S.PARAMS.items()}
     changes = sorted(((q(t), pid, v) for pid, pts in S.LANES.items() for t, v in pts), key=lambda c: c[0])
     inputs = [(q(t),) + tuple(e) for t, *e in S.input_events()]
