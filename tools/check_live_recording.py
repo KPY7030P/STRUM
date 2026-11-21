@@ -1,6 +1,6 @@
 """Разбор записи из тестового проекта: что STRUM реально выдал в Live.
 
-    python tools/check_live_recording.py [путь к .als] [--sr 48000] [-v]
+    python tools/check_live_recording.py [путь к .als] [--sr 44100] [-v]
     python tools/check_live_recording.py --plugin build/tests/clap_host.exe build/out/STRUM.clap [блок]
     --bars A-B: сверять только ноты, что начинаются в тактах A..B (после прогона ableton-probe)
 
@@ -27,7 +27,7 @@ PLUGIN = None
 if '--plugin' in args:
     i = args.index('--plugin'); PLUGIN = args[i + 1:]; args = args[:i]
 VERBOSE = '-v' in args
-SR = 48000.0
+SR = 48000.0 if PLUGIN else 44100.0                    # мини-хост — 48000; Live у владельца — 44100 (журнал этапа 2)
 if '--sr' in args:
     SR = float(args[args.index('--sr') + 1]); del args[args.index('--sr'):args.index('--sr') + 2]
 BLOCK = 512
