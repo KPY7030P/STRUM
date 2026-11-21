@@ -13,19 +13,18 @@ static const double k_division_loop[STRUM_DIVISION_ITEMS] = {
     4.0, 2.0, 1.0, 0.5, 0.25, 2.0 / 3.0, 1.0 / 3.0
 };
 
-static const strum_param_def k_params[STRUM_NPARAMS] = {
+static const strum_param_def k_params[STRUM_NPARAMS] = {   /* порядок — STRUM_I_* */
     { STRUM_P_DIVISION,      "Strum Division", STRUM_PK_ENUM,     0,   6,   2 },
-    { STRUM_P_CURVE_DN,      "Strum Curve Dn", STRUM_PK_FLOAT, -100, 100,  80 },
-    { STRUM_P_CURVE_UP,      "Strum Curve Up", STRUM_PK_FLOAT, -100, 100,  80 },
-    { STRUM_P_VEL_DN_START,  "Vel Dn Start",   STRUM_PK_INT,      0, 127, 100 },
-    { STRUM_P_VEL_DN_END,    "Vel Dn End",     STRUM_PK_INT,      0, 127,  81 },
-    { STRUM_P_VEL_UP_START,  "Vel Up Start",   STRUM_PK_INT,      0, 127, 108 },
-    { STRUM_P_VEL_UP_END,    "Vel Up End",     STRUM_PK_INT,      0, 127,  96 },
-    { STRUM_P_VCURVE_DN,     "Vel Curve Dn",   STRUM_PK_FLOAT, -100, 100,   0 },
-    { STRUM_P_VCURVE_UP,     "Vel Curve Up",   STRUM_PK_FLOAT, -100, 100,   0 },
     { STRUM_P_RELEASE_STOPS, "Release Stops",  STRUM_PK_BOOL,     0,   1,   1 },
     { STRUM_P_CHORD_WINDOW,  "Chord Window",   STRUM_PK_FLOAT,    0,  50,   0 },
     { STRUM_P_GATE,          "Gate",           STRUM_PK_FLOAT, 0.05,   4,   1 },
+    { STRUM_P_CHORD_CHANGE,  "Chord Change",   STRUM_PK_ENUM,     0,   1,   0 },
+    { STRUM_P_SLOT,          "Slot",           STRUM_PK_ENUM,     0,   7,   0 },   /* пункт 0…7 = слот 1…8 */
+    /* живой удар (этап 5), диапазоны — макет v4 */
+    { STRUM_P_SWING,         "Swing",          STRUM_PK_FLOAT,    0, 100,   0 },   /* %, 100 = триоль */
+    { STRUM_P_HUM_T,         "Hum T",          STRUM_PK_FLOAT,    0,  30,   0 },   /* ± мс */
+    { STRUM_P_HUM_V,         "Hum V",          STRUM_PK_FLOAT,    0,  40,   0 },   /* ± сила */
+    { STRUM_P_FOLLOW,        "Follow",         STRUM_PK_FLOAT,    0, 100,   0 },   /* % */
 };
 
 const strum_param_def *strum_param_def_at(int index)
@@ -58,7 +57,7 @@ void strum_params_defaults(strum_params *p)
 
 double strum_division_loop(double item)
 {
-    int i = (int)strum_param_clamp(STRUM_P_DIVISION - 1, item);
+    int i = (int)strum_param_clamp(STRUM_I_DIVISION, item);
     return k_division_loop[i];
 }
 
@@ -72,6 +71,11 @@ void strum_param_to_text(int index, double v, char *buf, size_t cap)
     case STRUM_P_RELEASE_STOPS: snprintf(buf, cap, "%s", v >= 0.5 ? "On" : "Off"); break;
     case STRUM_P_CHORD_WINDOW:  snprintf(buf, cap, "%.1f ms", v); break;
     case STRUM_P_GATE:          snprintf(buf, cap, "%.2f", v); break;
+    case STRUM_P_CHORD_CHANGE:  snprintf(buf, cap, "%s", v >= 0.5 ? "Continue" : "Restart"); break;
+    case STRUM_P_SLOT:          snprintf(buf, cap, "%d", (int)v + 1); break;
+    case STRUM_P_SWING:
+    case STRUM_P_FOLLOW:        snprintf(buf, cap, "%.0f %%", v); break;
+    case STRUM_P_HUM_T:         snprintf(buf, cap, "%.1f ms", v); break;
     default:
         if (d->kind == STRUM_PK_INT) snprintf(buf, cap, "%d", (int)v);
         else                         snprintf(buf, cap, "%.0f", v);
@@ -95,6 +99,15 @@ bool strum_param_from_text(int index, const char *s, double *out)
     if (d->id == STRUM_P_RELEASE_STOPS) {
         if (!strncmp(s, "On", 2) || !strncmp(s, "on", 2) || *s == '1') { *out = 1; return true; }
         if (!strncmp(s, "Off", 3) || !strncmp(s, "off", 3) || *s == '0') { *out = 0; return true; }
+        return false;
+    }
+    if (d->id == STRUM_P_CHORD_CHANGE) {
+        if (!strncmp(s, "Restart", 7) || !strncmp(s, "restart", 7) || *s == '0') { *out = 0; return true; }
+        if (!strncmp(s, "Continue", 8) || !strncmp(s, "continue", 8) || *s == '1') { *out = 1; return true; }
+        return false;
+    }
+    if (d->id == STRUM_P_SLOT) {                             /* текст «1»…«8» → пункт 0…7 */
+        if (*s >= '1' && *s <= '8' && !isdigit((unsigned char)s[1])) { *out = *s - '1'; return true; }
         return false;
     }
     char *end;

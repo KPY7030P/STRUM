@@ -8,7 +8,9 @@ void strum_init(strum *s)
     strum_params_defaults(&s->params);
     chord_clear(&s->chord);
     voices_init(&s->voices);
+    s->bank = &strum_factory_bank;
     s->tempo = 120;
+    s->rng = STRUM_RNG_SEED;
 }
 
 void strum_forget(strum *s)
@@ -43,29 +45,74 @@ static void emit(void *ctx, double beat, bool on, int ch, int key, float vel)
 
 /* ---------- удар ---------- */
 
-static double param(const strum *s, int id) { return s->params.v[id - 1]; }
-static double step_now(const strum *s) { return strum_division_loop(param(s, STRUM_P_DIVISION)) / 2.0; }
+static double param(const strum *s, int index) { return s->params.v[index]; }
+static double step_now(const strum *s) { return strum_division_loop(param(s, STRUM_I_DIVISION)) / 2.0; }
 
-/* Удар стартует в beat; grid — его точка сетки (у первого удара g0, у остальных = beat). */
-static void start_stroke(strum *s, double beat, double grid, int dir)
+/* Шаг рисунка с номером no в текущем слоте (слот и шаг читаются в момент старта удара). */
+static const strum_step *step_at(const strum *s, uint64_t no)
+{
+    const strum_pattern *pt = &s->bank->slot[(int)param(s, STRUM_I_SLOT)];
+    int len = pt->len < 1 ? 1 : pt->len > STRUM_STEPS ? STRUM_STEPS : pt->len;
+    return &pt->step[no % (uint64_t)len];
+}
+
+/* Swing (этап 5): нечётный шаг общего счётчика (не шаг рисунка: при нечётной длине рисунка оттяжка остаётся на
+ * сетке) стартует позже своей точки сетки на Swing · полупериод / 3 (100 % = триоль). Сетка не сдвигается. */
+static double swing_shift(const strum *s, uint64_t no, double step)
+{
+    return (no & 1) ? param(s, STRUM_I_SWING) / 100.0 * step / 3.0 : 0.0;
+}
+
+/* Шаг no рисунка стартует в beat; grid — его точка сетки (у первого шага g0; у остальных beat = grid + swing).
+ * Division и Swing читаются здесь: они задают, когда стартует следующий шаг.
+ * Пауза: удара нет, сетка идёт. Глушение: струны по STR снизу вверх, одна сила, короткая длина. */
+static void start_stroke(strum *s, double beat, double grid, uint64_t no)
 {
     strum_held held[STRUM_CHORD_NOTES];
     int n = chord_current(&s->chord, held);
     if (n == 0) { s->running = false; return; }
-    double step = step_now(s), gate = param(s, STRUM_P_GATE) * step;
-    double off[STRUM_CHORD_NOTES]; float vel[STRUM_CHORD_NOTES];
-    strum_layout(&s->params, n, dir, off, vel);
-    s->npend = 0;                                       /* несыгранное прошлого удара отменяется */
-    for (int k = 0; k < n; ++k) {
-        if (vel[k] <= 0) continue;                      /* велосити 0 — струна не играет */
-        const strum_held *h = &held[dir == STRUM_DOWN ? k : n - 1 - k];
-        strum_pending *p = &s->pend[s->npend++];
-        p->beat = beat + off[k] * step; p->ch = h->ch; p->key = h->key; p->vel = vel[k] / 127.0f; p->gate = gate;
-    }
+    const strum_step *sp = step_at(s, no);
+    double step = step_now(s);
+    double next = grid + step;
+    uint64_t adv = 1;
+    while (next <= beat) { next += step; ++adv; }       /* окно аккорда длиннее полупериода: пропущенные шаги */
     s->running = true;
-    s->next_dir = !dir;
-    s->next_beat = grid + step;
-    while (s->next_beat <= beat) s->next_beat += step;   /* окно аккорда длиннее полупериода */
+    s->next_grid = next;
+    s->next_beat = next + swing_shift(s, no + adv, step);
+    s->next_step = no + adv;
+    if (sp->type == STRUM_STEP_REST) return;
+    /* струны: все, нижние 3, верхние 3 (held — по высоте) */
+    int lo = 0, hi = n;
+    if (sp->str == STRUM_STR_LOW && n > 3) hi = 3;
+    if (sp->str == STRUM_STR_HIGH && n > 3) lo = n - 3;
+    int m = hi - lo;
+    const strum_held *play[STRUM_CHORD_NOTES];          /* струны в порядке игры */
+    float in_vel[STRUM_CHORD_NOTES];
+    for (int k = 0; k < m; ++k) {
+        play[k] = &held[sp->type == STRUM_STEP_U ? hi - 1 - k : lo + k];
+        in_vel[k] = play[k]->vel;
+    }
+    /* мс → доли по темпу на старте удара; последняя струна — не дальше 0.95 от настоящего времени до старта
+     * следующего удара (с оттяжкой swing) */
+    double bpms = s->tempo / 60000.0, limit = 0.95 * (s->next_beat - beat), gate;
+    strum_feel feel = { param(s, STRUM_I_FOLLOW) / 100.0, param(s, STRUM_I_HUM_T), param(s, STRUM_I_HUM_V), &s->rng };
+    double off[STRUM_CHORD_NOTES]; float vel[STRUM_CHORD_NOTES];
+    if (sp->type == STRUM_STEP_X) {
+        strum_mute_layout(sp->st.start, m, bpms, limit, &feel, in_vel, off, vel);
+        gate = STRUM_MUTE_LEN_MS * bpms;
+    } else {
+        strum_layout(&sp->st, m, bpms, limit, &feel, in_vel, off, vel);
+        gate = param(s, STRUM_I_GATE) * step;
+    }
+    s->npend = 0;                                       /* несыгранное прошлого удара отменяется */
+    for (int k = 0; k < m; ++k) {
+        if (vel[k] <= 0) continue;                      /* велосити 0 — струна не играет */
+        /* план — по времени: humanize может переставить струны; при равном моменте — порядок игры */
+        int i = s->npend++;
+        while (i > 0 && s->pend[i - 1].beat > beat + off[k]) { s->pend[i] = s->pend[i - 1]; --i; }
+        strum_pending *p = &s->pend[i];
+        p->beat = beat + off[k]; p->ch = play[k]->ch; p->key = play[k]->key; p->vel = vel[k] / 127.0f; p->gate = gate;
+    }
 }
 
 /* Всё, что выходит в сэмпл раньше x. При равном моменте: note-off, окно аккорда, старт удара, note-on. */
@@ -83,9 +130,9 @@ static void advance(strum *s, uint32_t x)
             voices_off_at(&s->voices, which, t, emit, s);
         } else if (t_win == t) {
             s->win_open = false;
-            if (s->chord.n > 0) start_stroke(s, t, s->g0, STRUM_DOWN);
+            if (s->chord.n > 0) start_stroke(s, t, s->g0, 0);
         } else if (t_str == t) {
-            start_stroke(s, t, t, s->next_dir);
+            start_stroke(s, t, s->next_grid, s->next_step);
         } else {
             strum_pending p = s->pend[0];
             memmove(&s->pend[0], &s->pend[1], (size_t)(--s->npend) * sizeof p);
@@ -102,17 +149,27 @@ static void note_on(strum *s, double beat, int ch, int key, float vel)
     if (!s->running && !s->win_open) {                  /* окно открывается, только когда цикл стоит */
         s->win_open = true;
         s->g0 = beat;
-        s->win_close = beat + param(s, STRUM_P_CHORD_WINDOW) / 1000.0 * s->tempo / 60.0;
+        s->win_close = beat + param(s, STRUM_I_CHORD_WINDOW) / 1000.0 * s->tempo / 60.0;
     }
 }
 
+/* Всё отпущено: следующего удара нет. */
+static void all_released(strum *s)
+{
+    s->win_open = false;
+    s->running = false;
+    if (param(s, STRUM_I_RELEASE_STOPS) >= 0.5) s->npend = 0;   /* несыгранные струны отменяются */
+}
+
+/* Chord Change «заново»: бой останавливается сразу, нажатие в том же сэмпле начинает его с первого шага рисунка.
+ * «Продолжать сетку»: остановка решается после всех событий сэмпла — новый аккорд, нажатый в этом же
+ * сэмпле, продолжает бой, как легато внахлёст. */
 static void note_off(strum *s, int ch, int key)
 {
     chord_release(&s->chord, ch, key);
     if (s->chord.n > 0) return;
-    s->win_open = false;                                /* всё отпущено: следующего удара нет */
-    s->running = false;
-    if (param(s, STRUM_P_RELEASE_STOPS) >= 0.5) s->npend = 0;   /* несыгранные струны отменяются */
+    if (param(s, STRUM_I_CHORD_CHANGE) >= 0.5) s->release_pending = true;
+    else all_released(s);
 }
 
 /* Порядок событий одного сэмпла (docs/ARCHITECTURE.md): параметры; note-off нот, нажатых раньше; note-on;
@@ -164,6 +221,10 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
                     note_off(s, e->ch, e->key);
                 }
             }
+        if (s->release_pending) {
+            s->release_pending = false;
+            if (s->chord.n == 0) all_released(s);
+        }
         i = j;
     }
     advance(s, s->blk_frames);                          /* что дальше — ждёт следующего блока */

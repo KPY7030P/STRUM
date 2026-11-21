@@ -4,6 +4,7 @@
  */
 #include <clap/clap.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "strum.h"
@@ -19,12 +20,18 @@
 #define MAX_OUT   4096
 #define MAX_THRU   512
 #define STATE_CAP 65536
+_Static_assert(STATE_CAP >= STRUM_STATE_MAX_BYTES, "state_buf мал для состояния");
 
 typedef struct {
     clap_plugin_t              plugin;
     const clap_host_t         *host;
     const clap_host_params_t  *host_params;
+    const clap_host_state_t   *host_state;
+    bool                       dirty_test;         /* опыт mark_dirty (этап 3): за флаг-файлом в %TEMP% */
+    atomic_bool                dirty_req;
     _Atomic double             pv[STRUM_NPARAMS];  /* значения параметров: пишут главный поток и аудио */
+    strum_bank                 bank;               /* рисунки: правда главного потока (save, load) */
+    strum_bank3                bank3;              /* банк между потоками: главный пишет, аудио читает */
     strum                      core;               /* дальше — только аудиопоток */
     strum_clock                clock;
     bool                       was_playing;
@@ -71,6 +78,16 @@ static bool s_init(const clap_plugin_t *pl)
     p->host_params = p->host->get_extension(p->host, CLAP_EXT_PARAMS);
     p->log = hostlog_open(p);
     hostlog_main(p->log, "init", 0, 0, 0);
+    p->host_state = p->host->get_extension(p->host, CLAP_EXT_STATE);
+    /* Опыт mark_dirty (ROADMAP, этап 3, п. 6; код уходит в этом же этапе): есть %TEMP%\strum_mark_dirty.flag —
+     * нота C-2 (высота 0) на входе просит хост пометить проект изменённым. */
+    const char *tmp = getenv("TEMP");
+    if (tmp) {
+        char path[512];
+        snprintf(path, sizeof path, "%s\\strum_mark_dirty.flag", tmp);
+        FILE *f = fopen(path, "rb");
+        if (f) { fclose(f); p->dirty_test = true; }
+    }
     return true;
 }
 static void s_destroy(const clap_plugin_t *pl)
@@ -207,6 +224,7 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
     p->was_playing = playing;
 
     for (int i = 0; i < STRUM_NPARAMS; ++i) p->core.params.v[i] = pv_get(p, i);
+    p->core.bank = strum_bank3_acquire(&p->bank3);                   /* новый банк — с начала блока */
 
     /* входные события */
     int nin = 0, nthru = 0, nend = 0;
@@ -217,6 +235,8 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
         switch (h->type) {
         case CLAP_EVENT_NOTE_ON: {          /* CLAP-диалект: velocity 0 — тоже нажатие */
             const clap_event_note_t *n = (const void *)h;
+            if (p->dirty_test && n->key == 0 && !atomic_exchange(&p->dirty_req, true))
+                p->host->request_callback(p->host);
             push_note_in(p, &nin, h->time, true, n->channel, n->key, (float)n->velocity);
             break;
         }
@@ -339,10 +359,9 @@ static bool st_save(const clap_plugin_t *pl, const clap_ostream_t *os)
     plug *p = pl->plugin_data;
     strum_params v;
     for (int i = 0; i < STRUM_NPARAMS; ++i) v.v[i] = pv_get(p, i);
-    uint8_t buf[STRUM_STATE_MAX_BYTES];
-    size_t len = strum_state_save(&v, buf, sizeof buf), at = 0;
+    size_t len = strum_state_save(&v, &p->bank, p->state_buf, sizeof p->state_buf), at = 0;
     while (at < len) {
-        int64_t w = os->write(os, buf + at, len - at);
+        int64_t w = os->write(os, p->state_buf + at, len - at);
         if (w <= 0) return false;
         at += (size_t)w;
     }
@@ -362,7 +381,8 @@ static bool st_load(const clap_plugin_t *pl, const clap_istream_t *is)
     }
     if (len == 0) return true;                 /* пустое состояние: остаются текущие значения */
     strum_params v;
-    if (!strum_state_load(&v, p->state_buf, len)) return false;
+    if (!strum_state_load(&v, &p->bank, p->state_buf, len)) return false;
+    strum_bank3_publish(&p->bank3, &p->bank);         /* банк раньше Slot: новый слот не играет старый банк */
     for (int i = 0; i < STRUM_NPARAMS; ++i) pv_set(p, i, v.v[i]);
     if (p->host_params) p->host_params->rescan(p->host, CLAP_PARAM_RESCAN_VALUES);
     return true;
@@ -415,7 +435,12 @@ static const void *s_get_extension(const clap_plugin_t *pl, const char *id)
     if (!strcmp(id, CLAP_EXT_STATE))       return &k_state;
     return NULL;
 }
-static void s_on_main_thread(const clap_plugin_t *pl) { hostlog_flush(((plug *)pl->plugin_data)->log); }
+static void s_on_main_thread(const clap_plugin_t *pl)
+{
+    plug *p = pl->plugin_data;
+    hostlog_flush(p->log);
+    if (atomic_exchange(&p->dirty_req, false) && p->host_state) p->host_state->mark_dirty(p->host);
+}
 
 static const clap_plugin_t *s_create(const clap_host_t *host)
 {
@@ -423,6 +448,9 @@ static const clap_plugin_t *s_create(const clap_host_t *host)
     if (!p) return NULL;
     p->host = host;
     strum_init(&p->core);
+    p->bank = strum_factory_bank;
+    strum_bank3_init(&p->bank3, &p->bank);
+    p->core.bank = strum_bank3_acquire(&p->bank3);
     for (int i = 0; i < STRUM_NPARAMS; ++i) pv_set(p, i, p->core.params.v[i]);
     clock_reset(&p->clock, 48000);
     p->plugin.desc             = &k_desc;

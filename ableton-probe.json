@@ -1,0 +1,9 @@
+{
+  "set": "live/STRUM Test Project/STRUM Test.als",
+  "record_track": "Запись выхода",
+  "copy_name": "STRUM Auto",
+  "out_dir": "build/ableton-probe",
+  "bar_beats": 4,
+  "sample_rate": 44100,
+  "tail_bars": 2
+}

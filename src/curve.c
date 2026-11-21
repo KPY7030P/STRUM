@@ -1,32 +1,59 @@
 #include "curve.h"
 #include <math.h>
 
-/* (e^{a·x} − 1) / (e^{a} − 1), a = 7.9·c, c = v/100·scale; зеркало при c < 0; линейно при c ≈ 0
- * (docs/PLUGIN_SPEC.md §3, калибровка по замерам Max). */
-double strum_curve(double x, double v, double scale)
+double strum_rand(uint32_t *seed)
 {
-    if (x <= 0) return 0;
-    if (x >= 1) return 1;
-    double a = 7.9 * (v / 100.0) * scale;
-    if (fabs(a) < 1e-6) return x;
-    if (a < 0) return 1.0 - strum_curve(1.0 - x, -v, scale);
-    return (exp(a * x) - 1.0) / (exp(a) - 1.0);
+    uint32_t t = (*seed += 0x6D2B79F5u);
+    t = (t ^ (t >> 15)) * (1u | t);
+    t = (t + (t ^ (t >> 7)) * (61u | t)) ^ t;
+    return (double)(t ^ (t >> 14)) / 4294967296.0;
 }
 
-void strum_layout(const strum_params *p, int n, int dir, double off[], float vel[])
+static double clamp_vel(double v, double lo)
 {
-    const double *v = p->v;
-    double tcurve = dir == STRUM_DOWN ? v[STRUM_P_CURVE_DN - 1]     : v[STRUM_P_CURVE_UP - 1];
-    double vs     = dir == STRUM_DOWN ? v[STRUM_P_VEL_DN_START - 1] : v[STRUM_P_VEL_UP_START - 1];
-    double ve     = dir == STRUM_DOWN ? v[STRUM_P_VEL_DN_END - 1]   : v[STRUM_P_VEL_UP_END - 1];
-    double vcurve = dir == STRUM_DOWN ? v[STRUM_P_VCURVE_DN - 1]    : v[STRUM_P_VCURVE_UP - 1];
+    v = floor(v + 0.5);
+    return v < lo ? lo : v > 127 ? 127 : v;
+}
+
+/* Общая часть удара и глушения: follow, разброс, предел. raw_off, raw_vel — без них. */
+static void finish(int n, double beats_per_ms, double limit, const strum_feel *f, const float in_vel[],
+                   const double raw_off[], const double raw_vel[], double off[], float vel[])
+{
     for (int k = 0; k < n; ++k) {
-        off[k] = strum_curve((double)k / n, tcurve, 0.85);                    /* время: k/N */
-        double x = n > 1 ? (double)k / (n - 1) : 0.0;                          /* велосити: k/(N−1) */
-        double val = vs + (ve - vs) * strum_curve(x, vcurve, 1.0);
-        val = floor(val + 0.5);
-        if (val < 0) val = 0;
-        if (val > 127) val = 127;
-        vel[k] = (float)val;
+        double v = raw_vel[k];
+        if (f && in_vel) v *= 1.0 - f->follow + f->follow * in_vel[k];
+        v = clamp_vel(v, 0);
+        double o = raw_off[k] < limit ? raw_off[k] : limit;
+        if (f && f->seed) {
+            double rt = strum_rand(f->seed) * 2 - 1, rv = strum_rand(f->seed) * 2 - 1;
+            o += rt * f->hum_ms * beats_per_ms;
+            if (o < 0) o = 0;
+            if (o > limit) o = limit;
+            if (v > 0) v = clamp_vel(v + rv * f->hum_vel, 1);
+        }
+        off[k] = o;
+        vel[k] = (float)v;
     }
+}
+
+void strum_layout(const strum_stroke *st, int n, double beats_per_ms, double limit,
+                  const strum_feel *feel, const float in_vel[], double off[], float vel[])
+{
+    double p = pow(2.0, st->shape / 100.0), ro[STRUM_MAX_NOTES], rv[STRUM_MAX_NOTES];
+    if (n > STRUM_MAX_NOTES) n = STRUM_MAX_NOTES;
+    for (int k = 0; k < n; ++k) {
+        double x = n > 1 ? (double)k / (n - 1) : 0.0;
+        ro[k] = st->time_ms * beats_per_ms * pow(x, p);
+        rv[k] = st->start + (st->end - st->start) * x;
+    }
+    finish(n, beats_per_ms, limit, feel, in_vel, ro, rv, off, vel);
+}
+
+void strum_mute_layout(double start, int n, double beats_per_ms, double limit,
+                       const strum_feel *feel, const float in_vel[], double off[], float vel[])
+{
+    double ro[STRUM_MAX_NOTES], rv[STRUM_MAX_NOTES];
+    if (n > STRUM_MAX_NOTES) n = STRUM_MAX_NOTES;
+    for (int k = 0; k < n; ++k) { ro[k] = k * STRUM_MUTE_SPREAD_MS * beats_per_ms; rv[k] = start; }
+    finish(n, beats_per_ms, limit, feel, in_vel, ro, rv, off, vel);
 }

@@ -1,4 +1,5 @@
 #include "state.h"
+#include <math.h>
 #include <string.h>
 
 static void put32(uint8_t *b, uint32_t v) { for (int i = 0; i < 4; ++i) b[i] = (uint8_t)(v >> (8 * i)); }
@@ -6,28 +7,114 @@ static uint32_t get32(const uint8_t *b) { uint32_t v = 0; for (int i = 0; i < 4;
 static void put64(uint8_t *b, double d) { uint64_t v; memcpy(&v, &d, 8); for (int i = 0; i < 8; ++i) b[i] = (uint8_t)(v >> (8 * i)); }
 static double get64(const uint8_t *b) { uint64_t v = 0; for (int i = 0; i < 8; ++i) v |= (uint64_t)b[i] << (8 * i); double d; memcpy(&d, &v, 8); return d; }
 
-size_t strum_state_save(const strum_params *p, uint8_t *buf, size_t cap)
+/* ---------- поля шага ---------- */
+
+static double clampd(double v, double lo, double hi, double def)
+{
+    if (!(v == v)) return def;
+    return v < lo ? lo : v > hi ? hi : v;
+}
+static int clampi(double v, int lo, int hi, int def) { return (int)floor(clampd(v, lo, hi, def) + 0.5); }
+
+static double step_field(const strum_step *s, uint32_t f)
+{
+    switch (f) {
+    case STRUM_SF_TYPE:  return s->type;
+    case STRUM_SF_STR:   return s->str;
+    case STRUM_SF_TIME:  return s->st.time_ms;
+    case STRUM_SF_SHAPE: return s->st.shape;
+    case STRUM_SF_START: return s->st.start;
+    default:             return s->st.end;
+    }
+}
+
+static void set_step_field(strum_step *s, uint32_t f, double v)
+{
+    switch (f) {
+    case STRUM_SF_STR:   s->str = clampi(v, 0, STRUM_STR_N - 1, s->str); break;
+    case STRUM_SF_TIME:  s->st.time_ms = clampd(v, 0, 200, s->st.time_ms); break;
+    case STRUM_SF_SHAPE: s->st.shape = clampd(v, -100, 100, s->st.shape); break;
+    case STRUM_SF_START: s->st.start = clampd(v, 0, 127, s->st.start); break;
+    case STRUM_SF_END:   s->st.end = clampd(v, 0, 127, s->st.end); break;
+    default: break;                                        /* неизвестное поле пропускается */
+    }
+}
+
+/* ---------- сохранение ---------- */
+
+size_t strum_state_save(const strum_params *p, const strum_bank *b, uint8_t *buf, size_t cap)
 {
     size_t need = STRUM_STATE_MAX_BYTES;
     if (cap < need) return 0;
     memcpy(buf, "STRM", 4);
     put32(buf + 4, STRUM_STATE_VERSION);
-    put32(buf + 8, STRUM_STATE_BLOCK_PARAMS);
-    put32(buf + 12, (uint32_t)(4 + STRUM_NPARAMS * 12));
-    put32(buf + 16, STRUM_NPARAMS);
-    uint8_t *q = buf + 20;
+    uint8_t *q = buf + 8;
+    put32(q, STRUM_STATE_BLOCK_PARAMS);
+    put32(q + 4, (uint32_t)(4 + STRUM_NPARAMS * 12));
+    put32(q + 8, STRUM_NPARAMS);
+    q += 12;
     for (int i = 0; i < STRUM_NPARAMS; ++i, q += 12) {
         put32(q, strum_param_def_at(i)->id);
         put64(q + 4, p->v[i]);
     }
-    return need;
+    put32(q, STRUM_STATE_BLOCK_BANK);
+    put32(q + 4, (uint32_t)(STRUM_STATE_BANK_BYTES - 8));
+    put32(q + 8, STRUM_SLOTS);
+    q += 12;
+    for (int s = 0; s < STRUM_SLOTS; ++s) {
+        const strum_pattern *pt = &b->slot[s];
+        put32(q, (uint32_t)pt->len);
+        put32(q + 4, STRUM_STEPS);
+        q += 8;
+        for (int k = 0; k < STRUM_STEPS; ++k) {
+            put32(q, STRUM_SF_N);
+            q += 4;
+            for (uint32_t f = 1; f <= STRUM_SF_N; ++f, q += 12) {
+                put32(q, f);
+                put64(q + 4, step_field(&pt->step[k], f));
+            }
+        }
+    }
+    return (size_t)(q - buf);
 }
 
-bool strum_state_load(strum_params *p, const uint8_t *buf, size_t len)
+/* ---------- чтение ---------- */
+
+/* Блок BANK в b (b уже заводской). false — повреждён. */
+static bool load_bank(strum_bank *b, const uint8_t *d, uint32_t blen)
+{
+    if (blen < 4) return false;
+    uint32_t ns = get32(d), at = 4;
+    for (uint32_t s = 0; s < ns; ++s) {
+        if (blen - at < 8) return false;
+        uint32_t len = get32(d + at), nk = get32(d + at + 4);
+        at += 8;
+        strum_pattern *pt = s < STRUM_SLOTS ? &b->slot[s] : NULL;    /* слоты сверх 8 пропускаются */
+        if (pt) pt->len = len < 1 ? 1 : len > STRUM_STEPS ? STRUM_STEPS : (int)len;
+        for (uint32_t k = 0; k < nk; ++k) {
+            if (blen - at < 4) return false;
+            uint32_t np = get32(d + at);
+            at += 4;
+            if (np > (blen - at) / 12) return false;
+            const uint8_t *pr = d + at;
+            at += np * 12;
+            if (!pt || k >= STRUM_STEPS) continue;
+            strum_step *st = &pt->step[k];
+            for (uint32_t i = 0; i < np; ++i)               /* тип первым: от него настройки по умолчанию */
+                if (get32(pr + i * 12) == STRUM_SF_TYPE)
+                    *st = strum_step_default(clampi(get64(pr + i * 12 + 4), 0, STRUM_STEP_TYPES - 1, STRUM_STEP_REST));
+            for (uint32_t i = 0; i < np; ++i) set_step_field(st, get32(pr + i * 12), get64(pr + i * 12 + 4));
+        }
+    }
+    return true;
+}
+
+bool strum_state_load(strum_params *p, strum_bank *b, const uint8_t *buf, size_t len)
 {
     if (len < 8 || memcmp(buf, "STRM", 4) || get32(buf + 4) != STRUM_STATE_VERSION) return false;
     strum_params r;
     strum_params_defaults(&r);
+    strum_bank rb = strum_factory_bank;                     /* ~5 КБ */
     size_t at = 8;
     while (at < len) {
         if (len - at < 8) return false;
@@ -43,9 +130,12 @@ bool strum_state_load(strum_params *p, const uint8_t *buf, size_t len)
                 int idx = strum_param_index(get32(d + 4 + k * 12));
                 if (idx >= 0) r.v[idx] = strum_param_clamp(idx, get64(d + 8 + k * 12));
             }
+        } else if (type == STRUM_STATE_BLOCK_BANK) {
+            if (!load_bank(&rb, d, blen)) return false;
         }
         at += blen;
     }
     *p = r;
+    *b = rb;
     return true;
 }
