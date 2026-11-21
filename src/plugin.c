@@ -4,6 +4,7 @@
  */
 #include <clap/clap.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "strum.h"
@@ -24,6 +25,9 @@ typedef struct {
     clap_plugin_t              plugin;
     const clap_host_t         *host;
     const clap_host_params_t  *host_params;
+    const clap_host_state_t   *host_state;
+    bool                       dirty_test;         /* опыт mark_dirty (этап 3): за флаг-файлом в %TEMP% */
+    atomic_bool                dirty_req;
     _Atomic double             pv[STRUM_NPARAMS];  /* значения параметров: пишут главный поток и аудио */
     strum                      core;               /* дальше — только аудиопоток */
     strum_clock                clock;
@@ -71,6 +75,16 @@ static bool s_init(const clap_plugin_t *pl)
     p->host_params = p->host->get_extension(p->host, CLAP_EXT_PARAMS);
     p->log = hostlog_open(p);
     hostlog_main(p->log, "init", 0, 0, 0);
+    p->host_state = p->host->get_extension(p->host, CLAP_EXT_STATE);
+    /* Опыт mark_dirty (ROADMAP, этап 3, п. 6; код уходит в этом же этапе): есть %TEMP%\strum_mark_dirty.flag —
+     * нота C-2 (высота 0) на входе просит хост пометить проект изменённым. */
+    const char *tmp = getenv("TEMP");
+    if (tmp) {
+        char path[512];
+        snprintf(path, sizeof path, "%s\\strum_mark_dirty.flag", tmp);
+        FILE *f = fopen(path, "rb");
+        if (f) { fclose(f); p->dirty_test = true; }
+    }
     return true;
 }
 static void s_destroy(const clap_plugin_t *pl)
@@ -217,6 +231,8 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
         switch (h->type) {
         case CLAP_EVENT_NOTE_ON: {          /* CLAP-диалект: velocity 0 — тоже нажатие */
             const clap_event_note_t *n = (const void *)h;
+            if (p->dirty_test && n->key == 0 && !atomic_exchange(&p->dirty_req, true))
+                p->host->request_callback(p->host);
             push_note_in(p, &nin, h->time, true, n->channel, n->key, (float)n->velocity);
             break;
         }
@@ -415,7 +431,12 @@ static const void *s_get_extension(const clap_plugin_t *pl, const char *id)
     if (!strcmp(id, CLAP_EXT_STATE))       return &k_state;
     return NULL;
 }
-static void s_on_main_thread(const clap_plugin_t *pl) { hostlog_flush(((plug *)pl->plugin_data)->log); }
+static void s_on_main_thread(const clap_plugin_t *pl)
+{
+    plug *p = pl->plugin_data;
+    hostlog_flush(p->log);
+    if (atomic_exchange(&p->dirty_req, false) && p->host_state) p->host_state->mark_dirty(p->host);
+}
 
 static const clap_plugin_t *s_create(const clap_host_t *host)
 {

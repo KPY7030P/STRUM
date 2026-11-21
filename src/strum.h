@@ -17,7 +17,7 @@ typedef struct {
     uint8_t  type;
     int16_t  ch, key;
     float    vel;          /* note-on: 0..1 */
-    int      param;        /* индекс параметра (id − 1) */
+    int      param;        /* индекс параметра (STRUM_I_*) */
     double   value;
 } strum_in;
 
@@ -48,6 +48,7 @@ typedef struct {
     strum_pending pend[STRUM_CHORD_NOTES];   /* несыгранные струны текущего удара, по времени */
     int           npend;
 
+    bool          release_pending;  /* Chord Change «продолжать»: всё отпущено, решается в конце сэмпла */
     bool          kill_sounding;    /* после forget: погасить звучащее в начале следующего блока */
 
     /* выход текущего блока */

@@ -43,8 +43,8 @@ static void emit(void *ctx, double beat, bool on, int ch, int key, float vel)
 
 /* ---------- удар ---------- */
 
-static double param(const strum *s, int id) { return s->params.v[id - 1]; }
-static double step_now(const strum *s) { return strum_division_loop(param(s, STRUM_P_DIVISION)) / 2.0; }
+static double param(const strum *s, int index) { return s->params.v[index]; }
+static double step_now(const strum *s) { return strum_division_loop(param(s, STRUM_I_DIVISION)) / 2.0; }
 
 /* Удар стартует в beat; grid — его точка сетки (у первого удара g0, у остальных = beat). */
 static void start_stroke(strum *s, double beat, double grid, int dir)
@@ -52,20 +52,22 @@ static void start_stroke(strum *s, double beat, double grid, int dir)
     strum_held held[STRUM_CHORD_NOTES];
     int n = chord_current(&s->chord, held);
     if (n == 0) { s->running = false; return; }
-    double step = step_now(s), gate = param(s, STRUM_P_GATE) * step;
+    double step = step_now(s), gate = param(s, STRUM_I_GATE) * step;
+    double next = grid + step;
+    while (next <= beat) next += step;                  /* окно аккорда длиннее полупериода */
+    /* мс → доли по темпу на старте удара; последняя струна — не дальше 0.95 от времени до следующего удара */
     double off[STRUM_CHORD_NOTES]; float vel[STRUM_CHORD_NOTES];
-    strum_layout(&s->params, n, dir, off, vel);
+    strum_layout(&strum_factory_stroke[dir], n, s->tempo / 60000.0, 0.95 * (next - beat), off, vel);
     s->npend = 0;                                       /* несыгранное прошлого удара отменяется */
     for (int k = 0; k < n; ++k) {
         if (vel[k] <= 0) continue;                      /* велосити 0 — струна не играет */
         const strum_held *h = &held[dir == STRUM_DOWN ? k : n - 1 - k];
         strum_pending *p = &s->pend[s->npend++];
-        p->beat = beat + off[k] * step; p->ch = h->ch; p->key = h->key; p->vel = vel[k] / 127.0f; p->gate = gate;
+        p->beat = beat + off[k]; p->ch = h->ch; p->key = h->key; p->vel = vel[k] / 127.0f; p->gate = gate;
     }
     s->running = true;
     s->next_dir = !dir;
-    s->next_beat = grid + step;
-    while (s->next_beat <= beat) s->next_beat += step;   /* окно аккорда длиннее полупериода */
+    s->next_beat = next;
 }
 
 /* Всё, что выходит в сэмпл раньше x. При равном моменте: note-off, окно аккорда, старт удара, note-on. */
@@ -102,17 +104,27 @@ static void note_on(strum *s, double beat, int ch, int key, float vel)
     if (!s->running && !s->win_open) {                  /* окно открывается, только когда цикл стоит */
         s->win_open = true;
         s->g0 = beat;
-        s->win_close = beat + param(s, STRUM_P_CHORD_WINDOW) / 1000.0 * s->tempo / 60.0;
+        s->win_close = beat + param(s, STRUM_I_CHORD_WINDOW) / 1000.0 * s->tempo / 60.0;
     }
 }
 
+/* Всё отпущено: следующего удара нет. */
+static void all_released(strum *s)
+{
+    s->win_open = false;
+    s->running = false;
+    if (param(s, STRUM_I_RELEASE_STOPS) >= 0.5) s->npend = 0;   /* несыгранные струны отменяются */
+}
+
+/* Chord Change «заново»: бой останавливается сразу, нажатие в том же сэмпле начинает его с удара вниз.
+ * «Продолжать сетку»: остановка решается после всех событий сэмпла — новый аккорд, нажатый в этом же
+ * сэмпле, продолжает бой, как легато внахлёст. */
 static void note_off(strum *s, int ch, int key)
 {
     chord_release(&s->chord, ch, key);
     if (s->chord.n > 0) return;
-    s->win_open = false;                                /* всё отпущено: следующего удара нет */
-    s->running = false;
-    if (param(s, STRUM_P_RELEASE_STOPS) >= 0.5) s->npend = 0;   /* несыгранные струны отменяются */
+    if (param(s, STRUM_I_CHORD_CHANGE) >= 0.5) s->release_pending = true;
+    else all_released(s);
 }
 
 /* Порядок событий одного сэмпла (docs/ARCHITECTURE.md): параметры; note-off нот, нажатых раньше; note-on;
@@ -164,6 +176,10 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
                     note_off(s, e->ch, e->key);
                 }
             }
+        if (s->release_pending) {
+            s->release_pending = false;
+            if (s->chord.n == 0) all_released(s);
+        }
         i = j;
     }
     advance(s, s->blk_frames);                          /* что дальше — ждёт следующего блока */

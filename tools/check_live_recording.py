@@ -9,7 +9,8 @@
 
 Читает записанное на дорожке «Запись выхода» и сверяет с тем, что должно было прозвучать по сценарию
 (tools/live_scenario.py). Ожидаемое считает своя короткая копия поведения STRUM на Python (независимо от
-кода плагина): удары вниз и вверх, кривые, велосити, Gate, повтор высоты, Release Stops, смена аккорда.
+кода плагина): удары вниз и вверх, кривая TIME + SHAPE, сила START → END, Gate, повтор высоты, Release Stops,
+смена аккорда (и Chord Change «конец в начало»).
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
 допуск — один блок Live (--block, сэмплов), если ступень была за блок до ноты или раньше её на этом блоке.
@@ -45,21 +46,23 @@ TOL_SAMPLES = 2
 
 # ---------- своя копия поведения STRUM ----------
 
-def curve(x, v, scale):
-    if x <= 0: return 0.0
-    if x >= 1: return 1.0
-    a = 7.9 * v / 100.0 * scale
-    if abs(a) < 1e-6: return x
-    if a < 0:
-        b = -a
-        return 1 - (math.exp(b * (1 - x)) - 1) / (math.exp(b) - 1)
-    return (math.exp(a * x) - 1) / (math.exp(a) - 1)
+def stroke_layout(st, n, tempo, lim):
+    """Удар из n струн: [(смещение в долях, сила)]. TIME · x^(2^(SHAPE/100)), x = k/(N−1); не дальше 0.95 · lim."""
+    time_ms, shape, vs, ve = st
+    out = []
+    for k in range(n):
+        x = k / (n - 1) if n > 1 else 0.0
+        off = min(time_ms / 1000.0 * float(tempo) / 60.0 * x ** (2 ** (shape / 100.0)), 0.95 * float(lim))
+        out.append((off, math.floor(vs + (ve - vs) * x + 0.5)))
+    return out
 
 
 def simulate(quant=None):
     """Ожидаемые ноты: список (момент note-on, высота, велосити 1..127, момент note-off).
     quant — сэмплов на долю: вход квантуется в сэмпл, как это делает хост (режим --plugin)."""
     q = (lambda t: F(round(t * quant)) / quant) if quant else (lambda t: t)
+    # темп на старте удара: мини-хост играет весь сценарий в S.TEMPO, Live — по карте темпа
+    tempo = (lambda t: F(S.TEMPO)) if quant else S.tempo_at
     params = {pid: p[3] for pid, p in S.PARAMS.items()}
     changes = sorted(((q(t), pid, v) for pid, pts in S.LANES.items() for t, v in pts), key=lambda c: c[0])
     inputs = [(q(t),) + tuple(e) for t, *e in S.input_events()]
@@ -85,20 +88,20 @@ def simulate(quant=None):
         if not chord:
             st['running'] = False; return
         s = step(); gate = params[12] * float(s); n = len(chord)
-        tc = params[2] if d == 0 else params[3]
-        vs, ve = (params[4], params[5]) if d == 0 else (params[6], params[7])
-        vc = params[8] if d == 0 else params[9]
-        st['pend'] = []
-        for k in range(n):
-            key = chord[k] if d == 0 else chord[n - 1 - k]
-            vel = math.floor(vs + (ve - vs) * curve(k / (n - 1) if n > 1 else 0, vc, 1.0) + 0.5)
-            if vel <= 0: continue
-            on = float(t) + curve(k / n, tc, 0.85) * float(s)
-            st['pend'].append((on, key, vel, on + gate))
-        st['running'] = True; st['dir'] = 1 - d
         nxt = grid + s
         while nxt <= t: nxt += s
+        st['pend'] = []
+        for k, (off, vel) in enumerate(stroke_layout(S.STROKE_DOWN if d == 0 else S.STROKE_UP, n, tempo(t), nxt - t)):
+            key = chord[k] if d == 0 else chord[n - 1 - k]
+            if vel <= 0: continue
+            on = float(t) + off
+            st['pend'].append((on, key, vel, on + gate))
+        st['running'] = True; st['dir'] = 1 - d
         st['next'] = nxt
+
+    def stop_all():
+        st['win'] = None; st['running'] = False
+        if params[10] >= 0.5: st['pend'] = []
 
     def advance(to):            # всё строго раньше to
         while True:
@@ -133,18 +136,21 @@ def simulate(quant=None):
         offs1 = [e for e in evs if e[1] == 'off' and e[2] in held_before]
         ons = [e for e in evs if e[1] == 'on']
         offs2 = [e for e in evs if e[1] == 'off' and e[2] not in held_before]
+        released = False        # Chord Change Continue: «всё отпущено» решается после всех событий момента
         for group in (offs1, ons, offs2):
             for _, typ, key, vel in group:
                 if typ == 'on':
                     held[:] = [h for h in held if h[0] != key]; held.append((key, order[0])); order[0] += 1
                     if not st['running'] and st['win'] is None:
                         st['g0'] = t
-                        st['win'] = t + F(params[11]) / 1000 * S.tempo_at(t) / 60
+                        st['win'] = t + F(params[11]) / 1000 * tempo(t) / 60
                 else:
                     held[:] = [h for h in held if h[0] != key]
                     if not held:
-                        st['win'] = None; st['running'] = False
-                        if params[10] >= 0.5: st['pend'] = []
+                        if params[13] >= 0.5: released = True
+                        else: stop_all()
+        if released and not held:
+            stop_all()
     return [(float(a), k, v, float(b)) for a, k, v, b in notes]
 
 
