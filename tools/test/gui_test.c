@@ -832,9 +832,9 @@ static void t_bankfile(inst *x)
     const wchar_t *path = L"gui_test_bank.tmp";
     SetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", path);
     _wremove(path);
-    static uint8_t a[STRUM_STATE_BANK_FILE_BYTES + 8], b[STRUM_STATE_BANK_FILE_BYTES + 8];
+    static uint8_t a[STRUM_STATE_BANK_FILE_BYTES + 8];
     static strum_bank keep, fb;
-    size_t na = 0, nb = 0;
+    size_t na = 0;
     click(x, 164 + 8, 12, 0);                                   /* слот 1 */
     process(x->p, 64);
     /* дискета: файл = банк плагина */
@@ -866,11 +866,10 @@ static void t_bankfile(inst *x)
     CHECK(read_state(x) && !memcmp(&g_bank, &fb, sizeof fb) && g_dirty == d0, "чужой файл: банк цел, mark_dirty %d", g_dirty - d0);
     grab(x); save_bmp("window-bank-rejected");
     /* файл не создаётся мимо: путь в несуществующую папку — банк цел */
-    SetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", L"no_such_dir\x.strumbank");
+    SetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", L"no_such_dir/x.strumbank");
     click(x, 314 + 8, 12, 0);
     CHECK(read_state(x) && !memcmp(&g_bank, &fb, sizeof fb), "сохранение в никуда: банк цел");
     SetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", NULL);
-    (void)nb; (void)b;
     _wremove(path);
     click(x, 164 + 8, 12, 0);
 }
