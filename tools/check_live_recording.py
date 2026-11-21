@@ -11,7 +11,11 @@
 кода плагина): удары вниз и вверх, кривые, велосити, Gate, повтор высоты, Release Stops, смена аккорда.
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
-допуск — один блок Live (--block, сэмплов), если ступень была за блок до ноты или раньше её на этом блоке.
+допуск — один блок Live (--block, сэмплов) на шестнадцатой со ступенью и на рампе.
+Луп (live_scenario.LOOP): если Live записал дубли (take lanes) — каждый проход лупа сверяется по своему дублю, а
+основная дорожка — только до начала лупа (в ней лежит последний проход, оборванный Stop). Дубль, оборванный Stop,
+допустим, если до обрыва всё совпало; полных проходов нужно не меньше двух (первый и один после возврата).
+Live обрезает дубль по концу лупа: нота, звучащая через стык, в дубле кончается на конце лупа — это не ошибка.
 """
 import gzip, math, os, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
@@ -145,9 +149,23 @@ def simulate(quant=None):
 # ---------- запись из .als ----------
 
 def notes_of(track):
+    """Основная дорожка (Live 12 при записи кладёт копию ещё и в take lane)."""
+    return notes_in(track.find('DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events'))
+
+
+def takes_of(track):
+    """Дубли по порядку (при записи в луп — по одному на проход)."""
+    tl = track.find('TakeLanes/TakeLanes')
     out = []
-    # только основная дорожка: Live 12 при записи кладёт копию ещё и в take lane
-    for clip in track.find('DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events').iter('MidiClip'):
+    for lane in tl if tl is not None else []:
+        ev = lane.find('ClipAutomation/Events')
+        if ev is not None: out.append(notes_in(ev))
+    return out
+
+
+def notes_in(events):
+    out = []
+    for clip in events.iter('MidiClip'):
         start = float(clip.find('CurrentStart').get('Value'))
         end = float(clip.find('CurrentEnd').get('Value'))
         lstart = float(clip.find('Loop/LoopStart').get('Value'))
@@ -188,46 +206,13 @@ def plugin_output(host, clap, block='256'):
     return sorted(rec)
 
 
-def main():
-    if PLUGIN:
-        rec = plugin_output(*PLUGIN)
-        print(f'мини-хост: {" ".join(PLUGIN)}')
-    else:
-        root = ET.fromstring(gzip.open(path).read())
-        tracks = {t.find('Name/EffectiveName').get('Value'): t for t in root.find('LiveSet/Tracks')}
-        rec = notes_of(tracks['Запись выхода'])
-        print(f'файл: {path}')
-    spb = SR * 60 / S.TEMPO
-    if PLUGIN:
-        # против той же формулы с тем же округлением, что в плагине: вход квантован, выход — ceil; допуск 1 сэмпл
-        spb_q = F(int(SR) * 60, S.TEMPO)
-        ce = lambda t: math.ceil(t * spb) / spb
-        exp = [(ce(a), k, v, ce(b)) for a, k, v, b in simulate(spb_q)]
-        tol_samples = 1
-    else:
-        exp = simulate()                                  # против идеальных долей клипа
-        tol_samples = TOL_SAMPLES
-    steps = [float(t) for t in S.tempo_steps()]
-
-    def spb_at(t):
-        return spb if PLUGIN else SR * 60 / float(S.tempo_at(F(t)))
-
-    def tol_at(t):
-        s_ = spb_at(t)
-        if not PLUGIN and any(t - BLOCK / s_ - 1e-9 <= st <= t + 1e-9 for st in steps):
-            return (BLOCK + tol_samples + 1e-6) / s_
-        return (tol_samples + 1e-6) / s_
-    tol = tol_at(0)
-    print(f'ожидается нот: {len(exp)}, записано: {len(rec)}  (частота {SR:.0f}, допуск {tol_samples} сэмпла, '
-          f'у ступени темпа — блок {BLOCK})')
-    if not rec:
-        print('на «Запись выхода» ничего не записано'); return 1
-    r0 = rec[0][0]
-    exp = [e for e in exp if e[0] >= r0 - tol]          # запись могла начаться позже такта 1
+def match(exp, rec, tol_at, spb_at, cut=None):
+    """Сверка списка нот; cut — момент обрыва записи: ноты, звучавшие в нём, могут быть короче."""
     used = [False] * len(rec)
     bad_by_bar = {}
     worst = 0.0
     for on, key, vel, off in exp:
+        if cut is not None and on > cut: continue            # после обрыва записи
         best = None
         for i, (t, k, d, v) in enumerate(rec):
             if not used[i] and k == key and abs(t - on) <= tol_at(on) and (best is None or abs(t - on) < abs(rec[best][0] - on)):
@@ -239,9 +224,11 @@ def main():
         used[best] = True
         t, k, d, v = rec[best]
         err_on, err_off = abs(t - on), abs(t + d - off)
-        worst = max(worst, err_on * spb_at(on), err_off * spb_at(off))
+        cut_here = cut is not None and abs(t + d - cut) <= tol_at(cut) and off > cut   # нота оборвана Stop
+        worst = max(worst, err_on * spb_at(on), 0 if cut_here else err_off * spb_at(off))
         probs = []
-        if err_off > tol_at(off): probs.append(f'длина {d:.4f}, ждали {off - on:.4f}')
+        if err_off > tol_at(off) and not cut_here:
+            probs.append(f'длина {d:.4f}, ждали {off - on:.4f}')
         if int(round(v)) != vel: probs.append(f'велосити {v:.0f}, ждали {vel}')
         if probs:
             bad_by_bar.setdefault(b, []).append(f'нота {key} на {on % 4 + 1:.4f}: ' + ', '.join(probs))
@@ -254,6 +241,84 @@ def main():
     zero = [r for r in rec if r[2] <= 1e-9]
     for t, k, d, v in zero:
         bad_by_bar.setdefault(int(t // 4) + 1, []).append(f'нота {k} нулевой длины на {t % 4 + 1:.4f}')
+    return bad_by_bar, worst
+
+
+def main():
+    if PLUGIN:
+        rec = plugin_output(*PLUGIN); takes = []
+        print(f'мини-хост: {" ".join(PLUGIN)}')
+    else:
+        root = ET.fromstring(gzip.open(path).read())
+        tracks = {t.find('Name/EffectiveName').get('Value'): t for t in root.find('LiveSet/Tracks')}
+        rec = notes_of(tracks['Запись выхода']); takes = takes_of(tracks['Запись выхода'])
+        print(f'файл: {path}')
+    spb = SR * 60 / S.TEMPO
+    if PLUGIN:
+        # против той же формулы с тем же округлением, что в плагине: вход квантован, выход — ceil; допуск 1 сэмпл
+        spb_q = F(int(SR) * 60, S.TEMPO)
+        ce = lambda t: math.ceil(t * spb) / spb
+        exp = [(ce(a), k, v, ce(b)) for a, k, v, b in simulate(spb_q)]
+        tol_samples = 1
+    else:
+        exp = simulate()                                  # против идеальных долей клипа
+        tol_samples = TOL_SAMPLES
+    steps = [float(t) for t in S.tempo_steps()]
+    ramps = [(float(a), float(b)) for (a, va), (b, vb) in zip(S.TEMPO_POINTS, S.TEMPO_POINTS[1:]) if b > a and va != vb]
+
+    def spb_at(t):
+        return spb if PLUGIN else SR * 60 / float(S.tempo_at(F(t)))
+
+    # Live меняет темп автоматизации только на границах шестнадцатых (журнал этапа 2, docs/DECISIONS.md): на
+    # шестнадцатой со ступенью — средний темп, рампа — ступеньками. Темп сменился внутри блока — плагин узнаёт
+    # об этом в следующем блоке, отсюда допуск в блок от границы шестнадцатой до ступени. Рампа — блок целиком
+    # (точность лучше блока в этап 2 не входит).
+    zones = [(math.floor(st * 4) / 4, math.ceil(st * 4) / 4) for st in steps]
+
+    def tol_at(t):
+        s_ = spb_at(t)
+        if not PLUGIN and (any(a - BLOCK / s_ - 1e-9 <= t <= b + BLOCK / s_ + 1e-9 for a, b in zones)
+                           or any(a <= t <= b for a, b in ramps)):
+            return (BLOCK + tol_samples + 1e-6) / s_
+        return (tol_samples + 1e-6) / s_
+    tol = tol_at(0)
+    print(f'ожидается нот: {len(exp)}, записано: {len(rec)}  (частота {SR:.0f}, допуск {tol_samples} сэмпла, '
+          f'у ступени и на рампе — блок {BLOCK})')
+    if not rec:
+        print('на «Запись выхода» ничего не записано'); return 1
+    r0 = rec[0][0]
+    exp = [e for e in exp if e[0] >= r0 - tol]          # запись могла начаться позже такта 1
+    L0, L1 = float(S.LOOP[0]), float(S.LOOP[1])
+    loop_takes = [] if PLUGIN else [t for t in takes if any(L0 - 1e-9 <= n[0] < L1 for n in t)]
+    if len(loop_takes) >= 2:                            # луп прокручивался: основная дорожка — до лупа
+        exp_main = [e for e in exp if e[0] < L0 - tol]
+        rec = [r for r in rec if r[0] < L0 - tol]
+    else:
+        exp_main = exp
+    bad_by_bar, worst = match(exp_main, rec, tol_at, spb_at)
+    loop_ok = True
+    if len(loop_takes) >= 2:
+        exp_loop = [e for e in exp if L0 - tol <= e[0] < L1]
+        full = 0
+        for i, take in enumerate(loop_takes, 1):
+            tk = [r for r in take if L0 - tol <= r[0] < L1]
+            stop = max(r[0] + r[2] for r in tk)          # конец дубля: конец лупа (Live режет дубль по скобке) или Stop
+            bad, w = match(exp_loop, tk, tol_at, spb_at, cut=stop)
+            n = sum(len(v) for v in bad.values())
+            cut = [e for e in exp_loop if e[0] > stop + tol]
+            if n == 0 and not cut:
+                full += 1; worst = max(worst, w); print(f'луп, дубль {i}: {len(tk)} нот из {len(exp_loop)} — ok')
+            elif n == 0 and i == len(loop_takes):
+                print(f'луп, дубль {i}: оборван Stop на {stop % 4 + 1:.3f} доле такта {int(stop // 4) + 1}, '
+                      f'до обрыва всё совпало')
+            else:
+                loop_ok = False
+                print(f'луп, дубль {i}: РАСХОЖДЕНИЯ')
+                for b_, lines in sorted(bad.items()):
+                    for line in lines[:12]: print(f'    такт {b_}: {line}')
+        if full < 2:
+            loop_ok = False; print(f'луп: полных проходов {full}, нужно не меньше 2')
+    exp = exp_main
     for b in range(1, S.LAST_BAR + 3):
         n = sum(1 for e in exp if int(e[0] // 4) + 1 == b)
         if b in bad_by_bar:
@@ -263,6 +328,7 @@ def main():
             print(f'такт {b:2d}: {n:3d} нот — ok')
     print(f'худшее отклонение: {worst:.2f} сэмпла')
     total = sum(len(v) for v in bad_by_bar.values())
+    if not loop_ok: total += 1
     print('ИТОГ:', 'всё совпало' if total == 0 else f'расхождений {total}')
     return 0 if total == 0 else 1
 
