@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>STRUM: варианты окна, v1</title>
+<style>
+  body { margin: 0; background: #0b0a09; color: #c9c0b4; font: 14px/1.55 Consolas, "Courier New", monospace; }
+  main { max-width: 1400px; margin: 0 auto; padding: 20px 28px 80px; }
+  h1 { color: #ece4d8; font-size: 22px; margin: 4px 0 8px; }
+  h2 { color: #ece4d8; font-size: 19px; border-top: 1px solid #3a3530; padding-top: 18px; margin-top: 36px; }
+  p, li { max-width: 1100px; }
+  p { margin: 6px 0; }
+  code { color: #ece4d8; }
+  canvas { display: block; image-rendering: pixelated; outline: 1px solid #2a2622; cursor: default; }
+  .lbl { color: #8a8178; font-size: 12px; margin: 4px 0; max-width: 900px; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  .bar { position: sticky; top: 0; z-index: 2; background: #0b0a09; border-bottom: 1px solid #2a2622; padding: 8px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { font: 13px Consolas, monospace; background: #201d1a; color: #ece4d8; border: 1px solid #4a443d; padding: 4px 10px; cursor: pointer; }
+  button:hover { border-color: #ece4d8; }
+  button.on { background: #ece4d8; color: #121110; }
+  .rec { border-left: 3px solid #f0a040; padding: 4px 12px; margin: 12px 0; }
+  table { border-collapse: collapse; margin: 8px 0; }
+  td, th { border: 1px solid #2a2622; padding: 4px 10px; text-align: left; vertical-align: top; }
+  th { color: #ece4d8; }
+</style>
+</head>
+<body>
+<main>
+<h1>STRUM: окно, три варианта (v1)</h1>
+<p>art-director, 2026-11-21. Текст решений: <code>ui-concept.md</code>. Все три окна нарисованы в настоящем размере (100%)
+только прямоугольниками, линиями без сглаживания и битовым шрифтом 5x7, как это будет в GDI. Состояние общее: правка
+в одном окне видна во всех.</p>
+<p><b>Идея:</b> окно это струны под правой рукой, удар это след медиатора по ним. Низкая струна сверху (как видит
+гитарист), время слева направо, нота это засечка на своей струне. Цвет значит только направление: вниз янтарь, вверх
+бирюза.</p>
+<div class="rec"><b>Рекомендую A «Лента цикла».</b> Удар читается целиком (струны, порядок, разброс, сила, длина), оба
+удара стоят там, где они звучат в цикле, и паттерны боя потом ложатся на ту же ленту без переделки. B знакомее по Max, но
+прячет цикл и тупиковый для расширений. C хорош как запасной, если окно A окажется велико поверх Live.</div>
+
+<div class="bar">
+  <button id="bPlay">Держать аккорд 2 цикла</button>
+  <button id="bShort">Короткая нота (0.3 цикла)</button>
+  <span class="lbl">аккорд:</span>
+  <button data-ch="E6" class="on">E, 6 нот</button>
+  <button data-ch="C4">C, 4 ноты</button>
+  <button data-ch="none">ещё не брали</button>
+  <span class="lbl">масштаб:</span>
+  <button id="bZoom">×2 (200%)</button>
+</div>
+
+<h2>A. Лента цикла — 640x336 (рекомендую)</h2>
+<canvas id="cA"></canvas>
+<p class="lbl">Тянуть вверх-вниз по половине ленты: кривизна удара (след изгибается). Тянуть у первого / последнего
+столбика силы: Start / End, между ними: кривая силы. Ячейки: тянуть, колесо, правый клик — ввод числа, двойной клик —
+сброс. Наведение на засечку пишет в подвал ноту, сдвиг в мс и велосити. Полоса строки ударов (над струнами) — будущее
+место паттернов: сейчас в ней два удара D и U и сетка шестнадцатых цикла.</p>
+
+<h2>B. Два зеркала — 528x264 (развитие Max-раскладки)</h2>
+<canvas id="cB"></canvas>
+<p class="lbl">Как в Max: деление столбиком слева, панель удара вниз, столбик имён нот с лампами, панель удара вверх.
+Отличия от A: каждый удар во всю ширину панели (форма кривой крупнее), сила показана высотой засечки, отдельной полосы
+силы нет, правится только ячейками. Минусы: не видно, где удары стоят во времени и что значит деление; паттернам,
+swing и квантованию некуда встать, кроме новой страницы.</p>
+
+<h2>C. Компакт — 448x224 (лента цикла для живой игры)</h2>
+<canvas id="cC"></canvas>
+<p class="lbl">Та же лента, что в A, но меньше: сила высотой засечки, один ряд ячеек для выбранного удара (клик по
+половине выбирает, под ней цветная черта). Отличия от A: окно почти вдвое меньше по площади, но удары правятся по очереди
+и сила хуже читается по числам.</p>
+
+<h2>Состояния ячейки (A, ×2)</h2>
+<canvas id="cS"></canvas>
+<p class="lbl">Слева направо: обычная, под мышью, тянут, ввод числа, ввод вне диапазона, общая ячейка (подпись без цвета
+направления). Ниже: деление выбранное / невыбранное / под мышью, Release Stops вкл / выкл.</p>
+
+<h2>Чем различаются</h2>
+<table>
+<tr><th></th><th>A. Лента цикла</th><th>B. Два зеркала</th><th>C. Компакт</th></tr>
+<tr><td>Окно при 100%</td><td>640x336</td><td>528x264</td><td>448x224</td></tr>
+<tr><td>Время между ударами</td><td>видно (один цикл)</td><td>нет</td><td>видно</td></tr>
+<tr><td>Сила</td><td>полоса столбиков, правится рукой</td><td>высота засечки</td><td>высота засечки</td></tr>
+<tr><td>Ячейки</td><td>обоих ударов сразу</td><td>обоих ударов сразу</td><td>выбранного удара</td></tr>
+<tr><td>Место паттернам</td><td>строка ударов над лентой</td><td>нет</td><td>строка ударов</td></tr>
+<tr><td>Swing, humanize, старт</td><td>полоса FEEL вниз (+40 px)</td><td>новая страница</td><td>полоса FEEL вниз</td></tr>
+<tr><td>Привычность после Max</td><td>средняя</td><td>высокая</td><td>средняя</td></tr>
+</table>
+</main>
+
+<script>
+"use strict";
+// ---------- 5x7 bitmap font, ASCII 32..127, 5 columns per glyph, LSB = top row ----------
+const FONT = ("0000000000 00005F0000 0007000700 147F147F14 242A7F2A12 2313086462 3649562050 0008070300 001C224100 0041221C00 " +
+ "2A1C7F1C2A 08083E0808 0080703000 0808080808 0000606000 2010080402 3E5149453E 00427F4000 7249494946 2141494D33 " +
+ "1814127F10 2745454539 3C4A494931 4121110907 3649494936 464949291E 0000140000 0040340000 0008142241 1414141414 " +
+ "0041221408 0201590906 3E415D594E 7C1211127C 7F49494936 3E41414122 7F4141413E 7F49494941 7F09090901 3E41415173 " +
+ "7F0808087F 00417F4100 2040413F01 7F08142241 7F40404040 7F021C027F 7F0408107F 3E4141413E 7F09090906 3E4151215E " +
+ "7F09192946 2649494932 03017F0103 3F4040403F 1F2040201F 3F4038403F 6314081463 0304780403 6159494D43 007F414141 " +
+ "0204081020 004141417F 0402010204 4040404040").split(" ");
+
+const C = {
+  bg: "#121110", lane: "#161412", cell: "#201D1A", line: "#2A2622", rim: "#4A443D", str: "#6B5F50",
+  dim: "#5C554D", label: "#9A9086", head: "#8A8178", last: "#7A7168", text: "#ECE4D8", lit: "#F2E6D0",
+  edit: "#0C0B0A", err: "#E05040",
+};
+const DIR = {
+  D: { hi: "#F0A040", mid: "#B07830", dk: "#5A3C18", name: "DOWN" },
+  U: { hi: "#50B8D8", mid: "#3A88A0", dk: "#1D4A5A", name: "UP" },
+};
+
+let g, Z = 1;
+function R(x, y, w, h, c) { if (w <= 0 || h <= 0) return; g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+function B(x, y, w, h, c) { R(x, y, w, 1, c); R(x, y + h - 1, w, 1, c); R(x, y, 1, h, c); R(x + w - 1, y, 1, h, c); }
+function L(x0, y0, x1, y1, c) {
+  x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1); g.fillStyle = c;
+  const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1; let err = dx + dy;
+  for (;;) { g.fillRect(x0, y0, 1, 1); if (x0 === x1 && y0 === y1) break; const e2 = 2 * err; if (e2 >= dy) { err += dy; x0 += sx; } if (e2 <= dx) { err += dx; y0 += sy; } }
+}
+function T(s, x, y, c = C.text, z = 2) {
+  g.fillStyle = c; s = String(s);
+  for (let i = 0; i < s.length; i++) {
+    const hex = FONT[s.charCodeAt(i) - 32]; if (!hex) continue; const cx = x + i * 6 * z;
+    for (let col = 0; col < 5; col++) { const bits = parseInt(hex.substr(col * 2, 2), 16); for (let row = 0; row < 8; row++) if (bits >> row & 1) g.fillRect(cx + col * z, y + row * z, z, z); }
+  }
+}
+const TW = (s, z = 2) => String(s).length * 6 * z - z;
+const TR = (s, right, y, c, z = 2) => T(s, right - TW(s, z), y, c, z);
+const TC = (s, x, w, y, c, z = 2) => T(s, x + Math.floor((w - TW(s, z)) / 2), y, c, z);
+function arrow(x, y, down, c) { for (let r = 0; r < 5; r++) { const w = 9 - 2 * r; R(x + r, down ? y + r : y + 4 - r, w, 1, c); } }
+
+// ---------- model (PLUGIN_SPEC §3-4) ----------
+const P = {
+  cdn: { min: -100, max: 100, def: 80, ppx: 1, step: 1, lbl: "CURVE", name: "DOWN CURVE", d: "D" },
+  vds: { min: 0, max: 127, def: 100, ppx: 0.5, step: 1, lbl: "VEL START", name: "DOWN VEL START", d: "D" },
+  vde: { min: 0, max: 127, def: 81, ppx: 0.5, step: 1, lbl: "VEL END", name: "DOWN VEL END", d: "D" },
+  vcd: { min: -100, max: 100, def: 0, ppx: 1, step: 1, lbl: "VEL CURVE", name: "DOWN VEL CURVE", d: "D" },
+  cup: { min: -100, max: 100, def: 80, ppx: 1, step: 1, lbl: "CURVE", name: "UP CURVE", d: "U" },
+  vus: { min: 0, max: 127, def: 108, ppx: 0.5, step: 1, lbl: "VEL START", name: "UP VEL START", d: "U" },
+  vue: { min: 0, max: 127, def: 96, ppx: 0.5, step: 1, lbl: "VEL END", name: "UP VEL END", d: "U" },
+  vcu: { min: -100, max: 100, def: 0, ppx: 1, step: 1, lbl: "VEL CURVE", name: "UP VEL CURVE", d: "U" },
+  gate: { min: 0.1, max: 4, def: 1, ppx: 0.01, step: 0.05, lbl: "GATE", name: "GATE", dec: 2 },
+  win: { min: 1, max: 50, def: 10, ppx: 0.5, step: 1, lbl: "WINDOW", name: "CHORD WINDOW MS" },
+};
+const KEYS = { D: ["cdn", "vds", "vde", "vcd"], U: ["cup", "vus", "vue", "vcu"] };
+const S = { div: 4, rel: true, chord: "E6", ever: true, play: null, edit: null, drag: null, selC: "D" };
+for (const k in P) S[k] = P[k].def;
+const CHORDS = { E6: [40, 47, 52, 56, 59, 64], C4: [48, 52, 55, 60], none: null };
+const NN = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const nname = n => NN[n % 12] + (Math.floor(n / 12) - 2);   // Live: C3 = 60
+const BPM = 120;
+const cycleMs = () => (1920 / S.div) / 480 * 60000 / BPM;
+const fmt = k => { const v = S[k]; return P[k].dec ? v.toFixed(P[k].dec) : String(Math.round(v)); };
+
+function curve(x, v, mult) {
+  const c = v / 100 * mult; if (Math.abs(c) < 1e-3) return x;
+  const a = 7.9 * Math.abs(c), f = t => (Math.exp(a * t) - 1) / (Math.exp(a) - 1);
+  return c > 0 ? f(x) : 1 - f(1 - x);
+}
+function chordNotes() { return CHORDS[S.chord] || [0, 0, 0, 0, 0, 0]; }
+// Stroke: notes in play order. off = offset / step (0..1), row = string (0 = low, top).
+function stroke(d) {
+  const notes = chordNotes(), N = notes.length, out = [];
+  const cv = d === "D" ? S.cdn : S.cup, vs = d === "D" ? S.vds : S.vus, ve = d === "D" ? S.vde : S.vue, vc = d === "D" ? S.vcd : S.vcu;
+  for (let k = 0; k < N; k++) {
+    const row = d === "D" ? k : N - 1 - k;
+    out.push({ k, row, note: notes[row], off: curve(k / N, cv, 0.85),
+      vel: Math.round(vs + (ve - vs) * curve(N > 1 ? k / (N - 1) : 0, vc, 1)) });
+  }
+  return out;
+}
+
+// ---------- live state (animation of a held chord) ----------
+function live(now) {
+  const L0 = { active: false, pos: 0, sound: {}, cut: {}, held: false, free: true };
+  if (!S.play) return L0;
+  const t = now - S.play.t0, cyc = cycleMs(), half = cyc / 2, hold = S.play.hold;
+  const res = { active: false, pos: (t % cyc) / cyc, sound: {}, cut: {}, held: t < hold, free: true };
+  let lastEnd = hold;
+  for (let i = 0; i * cyc < hold; i++) {
+    for (const d of ["D", "U"]) {
+      const start = i * cyc + (d === "U" ? half : 0);
+      if (d === "U" && S.rel && start >= hold) { stroke(d).forEach(n => res.cut[d + n.k] = 1); continue; }
+      for (const n of stroke(d)) {
+        const f = start + n.off * half;
+        if (S.rel && f >= hold) { res.cut[d + n.k] = 1; continue; }
+        const end = f + Math.max(S.gate * half, 60); lastEnd = Math.max(lastEnd, end);
+        if (t >= f && t < end) res.sound[d + n.k] = 1;
+      }
+    }
+  }
+  // only the last cycle's cut marks matter for the picture; earlier cycles were full
+  res.active = t < lastEnd;
+  if (!res.active) { res.cut = S.rel ? res.cut : {}; }
+  return res;
+}
+
+// ---------- per-canvas UI ----------
+const UI = {};
+function canvasUI(id, w, h, draw) {
+  const cv = document.getElementById(id); cv.width = w; cv.height = h;
+  const u = { cv, w, h, draw, regs: [], hover: null, hint: "", mx: -1, my: -1 }; UI[id] = u; return u;
+}
+function reg(u, x, y, w, h, o) { u.regs.push(Object.assign({ x, y, w, h }, o)); }
+function hit(u, x, y) { for (let i = u.regs.length - 1; i >= 0; i--) { const r = u.regs[i]; if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return r; } return null; }
+
+function cellHint(k) { const p = P[k]; return `${p.name} ${fmt(k)}. DRAG, WHEEL. RIGHT-CLICK: TYPE. DOUBLE-CLICK: ${p.dec ? p.def.toFixed(p.dec) : p.def}`; }
+
+// Number cell. force: state override for the states sheet.
+function cell(u, x, y, w, h, k, force) {
+  const p = P[k], st = force || (S.edit && S.edit.key === k ? (S.edit.bad ? "bad" : "edit") : S.drag && S.drag.key === k ? "drag" : u && u.hover && u.hover.key === k && u.hover.kind === "cell" ? "hover" : "normal");
+  const dc = p.d ? DIR[p.d] : null, edit = st === "edit" || st === "bad";
+  R(x, y, w, h, edit ? C.edit : C.cell);
+  if (st === "hover") B(x, y, w, h, C.rim);
+  if (st === "drag") B(x, y, w, h, dc ? dc.hi : C.text);
+  if (edit) B(x, y, w, h, st === "bad" ? C.err : C.text);
+  T(p.lbl, x + 4, y + 4, dc ? dc.mid : C.label, 1);
+  if (edit) {
+    const s = force ? (st === "bad" ? "140" : "9") : S.edit.text;
+    T(s, x + 4, y + 15, st === "bad" ? C.err : C.text, 2); R(x + 4 + s.length * 12, y + 15, 2, 14, C.text);
+  } else {
+    const s = force ? (k === "win" ? "10" : fmt(k)) : fmt(k);
+    T(s, x + 4, y + 15, C.text, 2);
+    if (k === "win") T("MS", x + 6 + TW(s, 2), y + 21, C.label, 1);
+  }
+  if (u) reg(u, x, y, w, h, { kind: "cell", key: k, hint: cellHint(k) });
+}
+
+function divCell(u, x, y, w, h, d, z, force) {
+  const sel = force ? force === "sel" : S.div === d, hov = force ? force === "hover" : u && u.hover && u.hover.kind === "div" && u.hover.v === d;
+  R(x, y, w, h, sel ? C.text : C.cell);
+  TC("1/" + d, x, w, y + Math.floor((h - 7 * z) / 2), sel ? C.bg : hov ? C.text : C.label, z);
+  if (u) reg(u, x, y, w, h, { kind: "div", v: d, hint: `CYCLE 1/${d} BAR: DOWN ON THE START, UP AFTER 1/${d * 2} BAR` });
+}
+function relCell(u, x, y, w, h, label, force) {
+  const on = force ? force === "on" : S.rel, hov = u && u.hover && u.hover.kind === "rel";
+  R(x, y, w, h, C.cell); if (hov) B(x, y, w, h, C.rim);
+  const sy = y + Math.floor((h - 8) / 2);
+  if (on) R(x + 6, sy, 8, 8, C.text); else B(x + 6, sy, 8, 8, C.rim);
+  T(label, x + 20, sy, on ? C.text : C.label, 1);
+  if (u) reg(u, x, y, w, h, { kind: "rel", hint: S.rel ? "RELEASE STOPS ON: LETTING GO CANCELS UNPLAYED NOTES" : "RELEASE STOPS OFF: THE STROKE PLAYS TO THE END" });
+}
+// The mock has no host transport: STOP when idle, FREE while the demo chord plays (plugin runs on its own clock).
+function tempo(right, y, lv, short) { TR((lv.active ? "FREE " : "STOP ") + (short ? BPM : BPM.toFixed(1)) + " BPM", right, y, C.label, 1); }
+function footer(u, y) {
+  R(0, y, u.w, 1, C.line);
+  let s = u.hint;
+  if (S.drag && S.drag.u === u) s = `${P[S.drag.key].name} ${fmt(S.drag.key)}`;
+  if (S.edit && S.edit.u === u) s = `TYPE ${P[S.edit.key].name} ${P[S.edit.key].min}..${P[S.edit.key].max}. ENTER: SET. ESC: CANCEL`;
+  T(s.slice(0, Math.floor((u.w - 16) / 6)), 8, y + 7, C.label, 1);
+}
+
+// Strings across [x0, x1). rows: y centers. used: count of strings with notes.
+const THICK = [3, 3, 2, 2, 1, 1];
+function strings(x0, x1, rows, used) {
+  rows.forEach((y, i) => { const t = THICK[i]; R(x0, y - Math.floor(t / 2), x1 - x0, t, i < used ? C.str : C.rim); });
+}
+// One stroke: gate lines, lit segments, trail, marks. ox..ox+w maps off 0..1. tick(vel) -> mark height.
+function drawStroke(u, d, ox, w, rows, clipX, lv, opt) {
+  const dc = DIR[d], ghost = !CHORDS[S.chord], st = stroke(d);
+  const hot = u && u.hover && (u.hover.kind === "lane" || u.hover.kind === "mark") && u.hover.d === d || (S.drag && S.drag.u === u && S.drag.d === d);
+  const trailC = ghost ? C.dim : hot ? dc.hi : dc.mid;
+  const pts = st.map(n => ({ n, x: ox + Math.round(w * n.off), y: rows[n.row] }));
+  // gate + lit
+  for (const p of pts) {
+    if (lv.cut[d + p.n.k]) continue;
+    const gx1 = Math.min(clipX, p.x + Math.round(w * S.gate));
+    const t = THICK[p.n.row];
+    if (lv.sound[d + p.n.k]) R(p.x, p.y - Math.floor(t / 2), gx1 - p.x, t, C.lit);
+    else R(p.x + 2, p.y, gx1 - p.x - 2, 1, ghost ? C.rim : dc.mid);
+  }
+  for (let i = 1; i < pts.length; i++) L(pts[i - 1].x + 1, pts[i - 1].y, pts[i].x + 1, pts[i].y, trailC);
+  for (const p of pts) {
+    const h = opt.tick(p.n.vel), y = p.y - Math.floor(h / 2), c = ghost ? C.dim : lv.sound[d + p.n.k] ? C.lit : dc.hi;
+    if (lv.cut[d + p.n.k]) { B(p.x, y, 3, h, dc.mid); } else R(p.x, y, 3, h, c);
+    if (u && !ghost) reg(u, p.x - 2, y - 2, 7, h + 4, { kind: "mark", d, key: d === "D" ? "cdn" : "cup",
+      hint: `${nname(p.n.note)}  ${dc.name}  +${Math.round(p.n.off * cycleMs() / 2)} MS  VEL ${p.n.vel}` });
+  }
+  return pts;
+}
+function names(x, rows, lv, z, dyFix) {
+  const notes = CHORDS[S.chord];
+  rows.forEach((y, i) => {
+    const has = notes && i < notes.length;
+    const sound = has && Object.keys(lv.sound).some(key => { const d = key[0], k = +key.slice(1); const n = stroke(d)[k]; return n && n.row === i; });
+    const c = !has ? C.dim : sound ? C.lit : lv.held || lv.active ? C.text : C.last;
+    T(has ? nname(notes[i]) : "---", x, y - (z === 2 ? 7 : 3) + (dyFix || 0), c, z);
+  });
+}
+function laneHint(d) { const k = d === "D" ? "cdn" : "cup"; return `${P[k].name} ${fmt(k)}. DRAG UP/DOWN: SPREAD. SHIFT: FINE. DOUBLE-CLICK: 80`; }
+function strokeRow(x, w, half, y) {
+  const n16 = 16 / S.div;
+  for (let j = 0; j <= n16; j++) { const tx = Math.min(x + w - 1, x + Math.round(w * j / n16)); const tall = j % 4 === 0; R(tx, tall ? y + 6 : y + 10, 1, tall ? 10 : 6, C.rim); }
+  arrow(x + 2, y + 1, true, DIR.D.hi); T("DOWN", x + 14, y + 1, DIR.D.mid, 1);
+  arrow(x + half + 2, y + 1, false, DIR.U.hi); T("UP", x + half + 14, y + 1, DIR.U.mid, 1);
+}
+
+// ---------- A: cycle lane, 640x336 ----------
+function drawA(u, now) {
+  const lv = live(now); u.regs = [];
+  R(0, 0, u.w, u.h, C.bg);
+  T("STRUM", 8, 9, C.text, 2); T("CYCLE", 96, 13, C.label, 1);
+  [1, 2, 4, 8].forEach((d, i) => divCell(u, 132 + i * 46, 6, 44, 20, d, 2));
+  relCell(u, 334, 6, 116, 20, "RELEASE STOPS");
+  tempo(632, 13, lv); R(0, 31, u.w, 1, C.line);
+  // stroke row + chord label
+  strokeRow(72, 560, 280, 36); T("CHORD", 8, 40, C.label, 1);
+  // lane
+  const rows = [0, 1, 2, 3, 4, 5].map(i => 68 + i * 24), N = CHORDS[S.chord] ? CHORDS[S.chord].length : 6;
+  R(72, 56, 560, 144, C.lane); R(352, 56, 1, 144, C.line);
+  reg(u, 72, 56, 280, 144, { kind: "lane", d: "D", key: "cdn", hint: laneHint("D") });
+  reg(u, 352, 56, 280, 144, { kind: "lane", d: "U", key: "cup", hint: laneHint("U") });
+  strings(72, 632, rows, N);
+  names(12, rows, lv, 2);
+  const tick = () => 15;
+  const pD = drawStroke(u, "D", 72, 280, rows, 632, lv, { tick });
+  const pU = drawStroke(u, "U", 352, 280, rows, 632, lv, { tick });
+  // velocity lane
+  R(72, 208, 560, 64, C.lane); R(72, 215, 560, 1, C.line); R(72, 243, 560, 1, C.line); R(352, 208, 1, 64, C.line);
+  for (const [d, pts, x0] of [["D", pD, 72], ["U", pU, 352]]) {
+    const dc = DIR[d], ghost = !CHORDS[S.chord], ks = KEYS[d];
+    reg(u, x0, 208, 280, 64, { kind: "vel", d, x0, pts, hint: `${dc.name} VELOCITY: DRAG FIRST BAR = START, LAST = END, BETWEEN = CURVE` });
+    pts.forEach((p, i) => {
+      const h = Math.round(p.n.vel / 127 * 56), c = ghost ? C.dim : lv.cut[d + p.n.k] ? null : dc.hi;
+      if (c) R(p.x - 1, 271 - h, 5, h, c); else B(p.x - 1, 271 - h, 5, h, dc.mid);
+    });
+    if (pts.length) {
+      const f = pts[0], l = pts[pts.length - 1];
+      const fy = 271 - Math.round(f.n.vel / 127 * 56) - 10, ly = 271 - Math.round(l.n.vel / 127 * 56) - 10;
+      T(String(f.n.vel), f.x + 6, Math.max(209, fy + 4), ghost ? C.dim : C.text, 1);
+      if (pts.length > 1) TR(String(l.n.vel), Math.min(x0 + 276, l.x + 3), Math.max(209, ly), ghost ? C.dim : C.text, 1);
+    }
+    // cells
+    const xs = [0, 70, 136, 202], ws = [64, 60, 60, 70];
+    ks.forEach((k, i) => cell(u, x0 + xs[i], 280, ws[i], 32, k));
+  }
+  cell(u, 8, 208, 56, 30, "gate"); cell(u, 8, 242, 56, 30, "win");
+  // playhead
+  if (lv.active) { const x = 72 + Math.round(559 * lv.pos); R(x, 36, 1, 236, C.head); }
+  footer(u, 316);
+}
+
+// ---------- B: two mirrors, 528x264 ----------
+function drawB(u, now) {
+  const lv = live(now); u.regs = [];
+  R(0, 0, u.w, u.h, C.bg);
+  T("STRUM", 8, 7, C.text, 2); relCell(u, 96, 4, 116, 20, "RELEASE STOPS"); tempo(520, 10, lv); R(0, 27, u.w, 1, C.line);
+  T("CYCLE", 8, 34, C.label, 1);
+  [1, 2, 4, 8].forEach((d, i) => divCell(u, 8, 46 + i * 32, 40, 28, d, 2));
+  const rows = [0, 1, 2, 3, 4, 5].map(i => 52 + i * 26), N = CHORDS[S.chord] ? CHORDS[S.chord].length : 6;
+  const tick = v => 3 + Math.round(v / 127 * 16);
+  for (const [d, x0] of [["D", 56], ["U", 320]]) {
+    R(x0, 36, 200, 160, C.lane);
+    reg(u, x0, 36, 200, 160, { kind: "lane", d, key: d === "D" ? "cdn" : "cup", hint: laneHint(d) });
+    strings(x0, x0 + 200, rows, N);
+    arrow(x0 + 4, 40, d === "D", DIR[d].hi); T(DIR[d].name, x0 + 16, 40, DIR[d].mid, 1);
+    drawStroke(u, d, x0 + 8, 184, rows, x0 + 199, lv, { tick });
+    const ks = KEYS[d], lbl = ["CURVE", "START", "END", "V.CURV"];
+    ks.forEach((k, i) => { const keep = P[k].lbl; P[k].lbl = lbl[i]; cell(u, x0 + i * 50, 204, 46, 32, k); P[k].lbl = keep; });
+  }
+  names(262, rows, lv, 2);
+  rows.forEach((y, i) => {
+    const on = Object.keys(lv.sound).find(key => { const n = stroke(key[0])[+key.slice(1)]; return n && n.row === i; });
+    if (on) R(304, y - 3, 6, 6, DIR[on[0]].hi); else B(304, y - 3, 6, 6, C.rim);
+  });
+  cell(u, 260, 204, 56, 32, "gate");
+  footer(u, 244);
+}
+
+// ---------- C: compact, 448x224 ----------
+function drawC(u, now) {
+  const lv = live(now); u.regs = [];
+  R(0, 0, u.w, u.h, C.bg);
+  T("STRUM", 8, 7, C.text, 2);
+  [1, 2, 4, 8].forEach((d, i) => divCell(u, 80 + i * 42, 4, 40, 20, d, 1));
+  relCell(u, 252, 4, 100, 20, "RELEASE STOPS"); tempo(440, 10, lv, true); R(0, 27, u.w, 1, C.line);
+  strokeRow(56, 384, 192, 30);
+  const rows = [0, 1, 2, 3, 4, 5].map(i => 60 + i * 18), N = CHORDS[S.chord] ? CHORDS[S.chord].length : 6;
+  R(56, 48, 384, 110, C.lane); R(248, 48, 1, 110, C.line);
+  reg(u, 56, 48, 192, 110, { kind: "lane", d: "D", key: "cdn", hint: laneHint("D") + ". CLICK: SELECT" });
+  reg(u, 248, 48, 192, 110, { kind: "lane", d: "U", key: "cup", hint: laneHint("U") + ". CLICK: SELECT" });
+  strings(56, 440, rows, N);
+  names(8, rows, lv, 1, 0);
+  const tick = v => 3 + Math.round(v / 127 * 12);
+  drawStroke(u, "D", 56, 192, rows, 440, lv, { tick });
+  drawStroke(u, "U", 248, 192, rows, 440, lv, { tick });
+  R(S.selC === "D" ? 56 : 248, 158, 192, 2, DIR[S.selC].hi);
+  const xs = [8, 78, 144, 210], ws = [64, 60, 60, 70];
+  KEYS[S.selC].forEach((k, i) => cell(u, xs[i], 166, ws[i], 32, k));
+  cell(u, 290, 166, 56, 32, "gate"); cell(u, 352, 166, 56, 32, "win");
+  if (lv.active) { const x = 56 + Math.round(383 * lv.pos); R(x, 30, 1, 128, C.head); }
+  footer(u, 204);
+}
+
+// ---------- states sheet ----------
+function drawStates() {
+  const cv = document.getElementById("cS"), w = 420, h = 80; cv.width = w * 2; cv.height = h * 2;
+  g = cv.getContext("2d"); g.setTransform(2, 0, 0, 2, 0, 0);
+  R(0, 0, w, h, C.bg);
+  ["normal", "hover", "drag", "edit", "bad"].forEach((st, i) => cell(null, 8 + i * 68, 8, 64, 32, "cdn", st));
+  cell(null, 348, 8, 56, 32, "win", "normal");
+  divCell(null, 8, 50, 44, 20, 4, 2, "sel"); divCell(null, 54, 50, 44, 20, 2, 2, "off"); divCell(null, 100, 50, 44, 20, 8, 2, "hover");
+  relCell(null, 160, 50, 116, 20, "RELEASE STOPS", "on"); relCell(null, 284, 50, 116, 20, "RELEASE STOPS", "off");
+  g.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+// ---------- input ----------
+const clamp = (k, v) => Math.max(P[k].min, Math.min(P[k].max, v));
+function velKey(r, x) {
+  const ks = KEYS[r.d], pts = r.pts; if (!pts.length) return ks[3];
+  if (Math.abs(x - pts[0].x) <= 8) return ks[1];
+  if (Math.abs(x - pts[pts.length - 1].x) <= 8) return ks[2];
+  return ks[3];
+}
+function keyOf(r, x) { if (!r) return null; if (r.kind === "vel") return velKey(r, x); return r.key || null; }
+function commitEdit() {
+  if (!S.edit) return; const v = parseFloat(S.edit.text);
+  if (!isNaN(v)) S[S.edit.key] = clamp(S.edit.key, P[S.edit.key].dec ? v : Math.round(v)); S.edit = null;
+}
+function wire(u) {
+  const cv = u.cv;
+  const pos = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) / Z, (e.clientY - b.top) / Z]; };
+  cv.addEventListener("contextmenu", e => {
+    e.preventDefault(); const [x, y] = pos(e), r = hit(u, x, y);
+    commitEdit(); if (r && r.kind === "cell") S.edit = { key: r.key, text: "", u, bad: false };
+  });
+  cv.addEventListener("mousedown", e => {
+    if (e.button !== 0) return; const [x, y] = pos(e), r = hit(u, x, y); commitEdit();
+    if (!r) return;
+    if (r.kind === "div") { S.div = r.v; return; }
+    if (r.kind === "rel") { S.rel = !S.rel; return; }
+    if (u.id === "cC" && (r.kind === "lane" || r.kind === "mark")) S.selC = r.d;
+    const k = keyOf(r, x); if (!k) return;
+    S.drag = { u, key: k, y0: y, v0: S[k], d: P[k].d };
+  });
+  window.addEventListener("mousemove", e => {
+    const [x, y] = pos(e); u.mx = x; u.my = y;
+    if (S.drag && S.drag.u === u) {
+      const k = S.drag.key, f = e.shiftKey ? 0.2 : 1;
+      const v = S.drag.v0 + (S.drag.y0 - y) * P[k].ppx * f;
+      S[k] = clamp(k, P[k].dec ? Math.round(v * 100) / 100 : Math.round(v)); return;
+    }
+    const r = (x >= 0 && y >= 0 && x < u.w && y < u.h) ? hit(u, x, y) : null;
+    u.hover = r; u.hint = r ? (r.kind === "vel" ? `${P[velKey(r, x)].name} ${fmt(velKey(r, x))}. DRAG. DOUBLE-CLICK: ${P[velKey(r, x)].def}` : r.hint) : "";
+    cv.style.cursor = r && (r.kind === "lane" || r.kind === "vel" || r.kind === "cell" || r.kind === "mark") ? "ns-resize" : r ? "pointer" : "default";
+  });
+  window.addEventListener("mouseup", () => { if (S.drag && S.drag.u === u) S.drag = null; });
+  cv.addEventListener("dblclick", e => {
+    const [x, y] = pos(e), r = hit(u, x, y), k = keyOf(r, x); if (k) S[k] = P[k].def;
+  });
+  cv.addEventListener("wheel", e => {
+    const [x, y] = pos(e), r = hit(u, x, y); if (!r) return; e.preventDefault();
+    if (r.kind === "div") { const a = [1, 2, 4, 8], i = a.indexOf(S.div) + (e.deltaY < 0 ? 1 : -1); S.div = a[Math.max(0, Math.min(3, i))]; return; }
+    const k = keyOf(r, x); if (!k) return;
+    const st = P[k].step * (e.shiftKey ? (k === "gate" ? 5 : 10) : 1);
+    S[k] = clamp(k, Math.round((S[k] + (e.deltaY < 0 ? st : -st)) * 100) / 100);
+  }, { passive: false });
+}
+document.addEventListener("keydown", e => {
+  if (!S.edit) return; const k = S.edit.key;
+  if (e.key === "Escape") { S.edit = null; return; }
+  if (e.key === "Enter") { commitEdit(); return; }
+  if (e.key === "Backspace") S.edit.text = S.edit.text.slice(0, -1);
+  else if (/^[0-9.\-]$/.test(e.key) && S.edit.text.length < 5) S.edit.text += e.key;
+  else return;
+  e.preventDefault(); const v = parseFloat(S.edit.text);
+  S.edit.bad = !isNaN(v) && (v < P[k].min || v > P[k].max);
+});
+
+// ---------- controls ----------
+function playFor(frac) { S.play = { t0: performance.now(), hold: cycleMs() * frac }; }
+document.getElementById("bPlay").onclick = () => { if (!CHORDS[S.chord]) setChord("E6"); playFor(2); };
+document.getElementById("bShort").onclick = () => { if (!CHORDS[S.chord]) setChord("E6"); playFor(0.3); };
+function setChord(c) { S.chord = c; S.play = null; document.querySelectorAll("[data-ch]").forEach(b => b.classList.toggle("on", b.dataset.ch === c)); }
+document.querySelectorAll("[data-ch]").forEach(b => b.onclick = () => setChord(b.dataset.ch));
+document.getElementById("bZoom").onclick = e => {
+  Z = Z === 1 ? 2 : 1; e.target.classList.toggle("on", Z === 2);
+  for (const id in UI) { const u = UI[id]; u.cv.style.width = u.w * Z + "px"; u.cv.style.height = u.h * Z + "px"; }
+};
+
+const A = canvasUI("cA", 640, 336, drawA), Bv = canvasUI("cB", 528, 264, drawB), Cv = canvasUI("cC", 448, 224, drawC);
+A.id = "cA"; Bv.id = "cB"; Cv.id = "cC";
+[A, Bv, Cv].forEach(wire);
+drawStates();
+function frame(now) {
+  for (const id in UI) { const u = UI[id]; g = u.cv.getContext("2d"); u.draw(u, now); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
