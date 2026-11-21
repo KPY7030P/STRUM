@@ -13,6 +13,8 @@ static const double k_division_loop[STRUM_DIVISION_ITEMS] = {
     4.0, 2.0, 1.0, 0.5, 0.25, 2.0 / 3.0, 1.0 / 3.0
 };
 
+const char *const strum_start_names[STRUM_START_ITEMS] = { "KEY", "1/16", "1/8", "1/4", "BAR" };
+
 static const strum_param_def k_params[STRUM_NPARAMS] = {   /* порядок — STRUM_I_* */
     { STRUM_P_DIVISION,      "Strum Division", STRUM_PK_ENUM,     0,   6,   2 },
     { STRUM_P_RELEASE_STOPS, "Release Stops",  STRUM_PK_BOOL,     0,   1,   1 },
@@ -25,6 +27,7 @@ static const strum_param_def k_params[STRUM_NPARAMS] = {   /* порядок —
     { STRUM_P_HUM_T,         "Hum T",          STRUM_PK_FLOAT,    0,  30,   0 },   /* ± мс */
     { STRUM_P_HUM_V,         "Hum V",          STRUM_PK_FLOAT,    0,  40,   0 },   /* ± сила */
     { STRUM_P_FOLLOW,        "Follow",         STRUM_PK_FLOAT,    0, 100,   0 },   /* % */
+    { STRUM_P_START,         "Start",          STRUM_PK_ENUM,     0,   4,   0 },   /* KEY, 1/16, 1/8, 1/4, BAR */
 };
 
 const strum_param_def *strum_param_def_at(int index)
@@ -76,6 +79,7 @@ void strum_param_to_text(int index, double v, char *buf, size_t cap)
     case STRUM_P_SWING:
     case STRUM_P_FOLLOW:        snprintf(buf, cap, "%.0f %%", v); break;
     case STRUM_P_HUM_T:         snprintf(buf, cap, "%.1f ms", v); break;
+    case STRUM_P_START:         snprintf(buf, cap, "%s", strum_start_names[(int)v]); break;
     default:
         if (d->kind == STRUM_PK_INT) snprintf(buf, cap, "%d", (int)v);
         else                         snprintf(buf, cap, "%.0f", v);
@@ -91,6 +95,15 @@ bool strum_param_from_text(int index, const char *s, double *out)
         for (int i = 0; i < STRUM_DIVISION_ITEMS; ++i) {
             size_t n = strlen(strum_division_names[i]);
             if (!strncmp(s, strum_division_names[i], n) && !isalnum((unsigned char)s[n]) && s[n] != '/') {
+                *out = i; return true;
+            }
+        }
+        return false;
+    }
+    if (d->id == STRUM_P_START) {
+        for (int i = 0; i < STRUM_START_ITEMS; ++i) {
+            size_t n = strlen(strum_start_names[i]);
+            if (!strncmp(s, strum_start_names[i], n) && !isalnum((unsigned char)s[n]) && s[n] != '/') {
                 *out = i; return true;
             }
         }

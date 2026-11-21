@@ -196,7 +196,7 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
     if (frames == 0) { hostlog_audio(p->log, "process 0 frames"); return CLAP_PROCESS_CONTINUE; }
 
     /* транспорт: темп и позиция на начало блока */
-    double tempo = 0, pos = 0;
+    double tempo = 0, pos = 0, bar_start = 0, bar_len = 4;
     bool playing = false, has_pos = false;
     const clap_event_transport_t *tr = pr->transport;
     if (tr) {
@@ -204,7 +204,10 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
         playing = (tr->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
         if (playing && (tr->flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE)) {
             has_pos = true; pos = (double)tr->song_pos_beats / CLAP_BEATTIME_FACTOR;
+            bar_start = (double)tr->bar_start / CLAP_BEATTIME_FACTOR;   /* Live: начало такта (журнал этапа 2) */
         }
+        if ((tr->flags & CLAP_TRANSPORT_HAS_TIME_SIGNATURE) && tr->tsig_num > 0 && tr->tsig_denom > 0)
+            bar_len = 4.0 * tr->tsig_num / tr->tsig_denom;
     }
     if (p->was_playing && !playing) strum_forget(&p->core);           /* стоп: всё погасить, аккорд забыть */
     p->was_playing = playing;
@@ -247,7 +250,8 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
         }
     }
 
-    double start = clock_block(&p->clock, frames, tempo, has_pos, pos);
+    double start = clock_block(&p->clock, frames, tempo, has_pos, pos, bar_start, bar_len);
+    p->core.grid = clock_grid(&p->clock);
     int nout = strum_block(&p->core, start, clock_samples_per_beat(&p->clock), p->clock.tempo, frames,
                            p->in, nin, p->out, MAX_OUT);
     if (p->log) log_block(p, pr, start, nin, nout);

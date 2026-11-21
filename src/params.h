@@ -6,7 +6,7 @@
 #include <stdbool.h>
 
 /* id стабильны навсегда: удалённый id не отдаётся (2-9 — кривые и силы этапа 1, ушли в этапе 3).
- * Следующий свободный — 19. */
+ * Следующий свободный — 20 (20-25 занял генератор аккордов этапа 7). */
 enum {
     STRUM_P_DIVISION      = 1,
     STRUM_P_RELEASE_STOPS = 10,
@@ -18,6 +18,7 @@ enum {
     STRUM_P_HUM_T         = 16,
     STRUM_P_HUM_V         = 17,
     STRUM_P_FOLLOW        = 18,
+    STRUM_P_START         = 19,
 };
 
 /* Индексы таблицы (порядок на панели устройства). Значения strum_params — по индексу. */
@@ -32,6 +33,7 @@ enum {
     STRUM_I_HUM_T,
     STRUM_I_HUM_V,
     STRUM_I_FOLLOW,
+    STRUM_I_START,
     STRUM_NPARAMS
 };
 
@@ -59,5 +61,9 @@ double strum_division_loop(double item);
 
 #define STRUM_DIVISION_ITEMS 7
 extern const char *const strum_division_names[STRUM_DIVISION_ITEMS];
+
+/* Start (этап 6): сетка, к которой встаёт первый удар. Список — только дописывать в конец. */
+enum { STRUM_START_KEY, STRUM_START_16, STRUM_START_8, STRUM_START_4, STRUM_START_BAR, STRUM_START_ITEMS };
+extern const char *const strum_start_names[STRUM_START_ITEMS];
 
 #endif

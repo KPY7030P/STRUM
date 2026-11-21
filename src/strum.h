@@ -8,8 +8,10 @@
 #include "bank.h"
 #include "chord.h"
 #include "voices.h"
+#include "clock.h"
 
 #define STRUM_MAX_IN 1024   /* входных событий в блоке, больше — отбрасываются */
+#define STRUM_LATE_FORGIVE 0.125   /* Start: опоздание до 1/32 ноты (1/8 доли) прощается */
 #define STRUM_RNG_SEED 7u   /* зерно humanize: одинаковый вход — одинаковый выход (core_test) */
 
 /* Входное событие блока (time — сэмпл в блоке; события по возрастанию time, как в CLAP). */
@@ -40,9 +42,10 @@ typedef struct {
     strum_chord   chord;
     strum_voices  voices;
     double        tempo;            /* темп блока: перевод окна аккорда из мс в доли */
+    strum_grid    grid;             /* сетка транспорта блока (Start, этап 6); ставит вызывающий, как params */
 
     bool          win_open;         /* окно сбора аккорда */
-    double        win_close, g0;
+    double        win_close, g0;    /* g0 — точка сетки первого шага (Start: точка сетки транспорта) */
 
     bool          running;          /* цикл: генератор следующего удара */
     double        next_grid;        /* точка сетки следующего шага (swing её не двигает) */
