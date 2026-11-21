@@ -10,6 +10,7 @@
 #include "clock.h"
 #include "state.h"
 #include "hostlog.h"
+#include "gui.h"
 
 #ifndef STRUM_VERSION
 #define STRUM_VERSION "0.0.0"
@@ -19,15 +20,28 @@
 #define MAX_OUT   4096
 #define MAX_THRU   512
 #define STATE_CAP 65536
+#define GQ_CAP      256   /* очередь жестов окна → process / flush (степень двойки) */
 _Static_assert(STATE_CAP >= STRUM_STATE_MAX_BYTES, "state_buf мал для состояния");
+
+/* Жест окна для хоста (gui-tech, 4.1): пишет главный поток, читает один потребитель — process или flush. */
+typedef struct { int kind; int idx; double v; } gesture;
 
 typedef struct {
     clap_plugin_t              plugin;
     const clap_host_t         *host;
     const clap_host_params_t  *host_params;
+    const clap_host_state_t   *host_state;
+    const clap_host_gui_t     *host_gui;
     _Atomic double             pv[STRUM_NPARAMS];  /* значения параметров: пишут главный поток и аудио */
-    strum_bank                 bank;               /* рисунки: правда главного потока (save, load) */
+    strum_bank                 bank;               /* рисунки: правда главного потока (save, load, окно) */
     strum_bank3                bank3;              /* банк между потоками: главный пишет, аудио читает */
+    strum_view                 view;               /* вид окна (блок VIEW): только главный поток */
+    unsigned                   load_version;       /* растёт на каждом state.load (окно бросает протяжку) */
+    strum_gui                 *gui;                /* окно, пока хост его держит; главный поток */
+    _Atomic double             tempo_ui;           /* темп последнего блока для окна */
+    gesture                    gq[GQ_CAP];
+    atomic_uint                gq_w, gq_r;         /* пишет главный / потребитель, счётчики по модулю 2^32 */
+    bool                       gq_open[STRUM_NPARAMS];  /* главный: BEGIN вошёл в очередь, END обязателен */
     strum                      core;               /* дальше — только аудиопоток */
     strum_clock                clock;
     bool                       was_playing;
@@ -72,6 +86,8 @@ static bool s_init(const clap_plugin_t *pl)
 {
     plug *p = pl->plugin_data;
     p->host_params = p->host->get_extension(p->host, CLAP_EXT_PARAMS);
+    p->host_state = p->host->get_extension(p->host, CLAP_EXT_STATE);
+    p->host_gui = p->host->get_extension(p->host, CLAP_EXT_GUI);
     p->log = hostlog_open(p);
     hostlog_main(p->log, "init", 0, 0, 0);
     return true;
@@ -79,6 +95,7 @@ static bool s_init(const clap_plugin_t *pl)
 static void s_destroy(const clap_plugin_t *pl)
 {
     plug *p = pl->plugin_data;
+    if (p->gui) strum_gui_destroy(p->gui);
     hostlog_close(p->log);
     free(p);
 }
@@ -90,6 +107,8 @@ static bool s_activate(const clap_plugin_t *pl, double sr, uint32_t minf, uint32
     hostlog_main(p->log, "activate", sr, minf, maxf);
     clock_reset(&p->clock, sr);
     p->was_playing = false;
+    /* process ещё не идёт: жесты, накопленные неактивным плагином, хосту уже не нужны (gui-tech 4.1) */
+    atomic_store_explicit(&p->gq_r, atomic_load_explicit(&p->gq_w, memory_order_acquire), memory_order_release);
     return true;
 }
 /* Деактивация, остановка, reset: ядро забывает план и аккорд; звучащие ноты получат note-off на сэмпле 0
@@ -180,6 +199,32 @@ static void log_block(plug *p, const clap_process_t *pr, double start, int nin, 
     if (ask && p->host->request_callback) p->host->request_callback(p->host);
 }
 
+/* Жесты окна → хосту, в начале блока (время 0). Потребитель один: process или flush. */
+static void drain_gestures(plug *p, const clap_output_events_t *out)
+{
+    unsigned r = atomic_load_explicit(&p->gq_r, memory_order_relaxed);
+    unsigned w = atomic_load_explicit(&p->gq_w, memory_order_acquire);
+    for (; r != w; ++r) {
+        const gesture *g = &p->gq[r % GQ_CAP];
+        clap_id id = strum_param_def_at(g->idx)->id;
+        if (g->kind == STRUM_EDIT_SET) {
+            clap_event_param_value_t e;
+            memset(&e, 0, sizeof e);
+            e.header.size = sizeof e; e.header.space_id = CLAP_CORE_EVENT_SPACE_ID; e.header.type = CLAP_EVENT_PARAM_VALUE;
+            e.param_id = id; e.note_id = -1; e.port_index = -1; e.channel = -1; e.key = -1; e.value = g->v;
+            out->try_push(out, &e.header);
+        } else {
+            clap_event_param_gesture_t e;
+            memset(&e, 0, sizeof e);
+            e.header.size = sizeof e; e.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+            e.header.type = g->kind == STRUM_EDIT_BEGIN ? CLAP_EVENT_PARAM_GESTURE_BEGIN : CLAP_EVENT_PARAM_GESTURE_END;
+            e.param_id = id;
+            out->try_push(out, &e.header);
+        }
+    }
+    atomic_store_explicit(&p->gq_r, r, memory_order_release);
+}
+
 static clap_process_status s_process(const clap_plugin_t *pl, const clap_process_t *pr)
 {
     plug *p = pl->plugin_data;
@@ -193,6 +238,7 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
         }
     }
 
+    drain_gestures(p, pr->out_events);
     if (frames == 0) { hostlog_audio(p->log, "process 0 frames"); return CLAP_PROCESS_CONTINUE; }
 
     /* транспорт: темп и позиция на начало блока */
@@ -252,6 +298,7 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
 
     double start = clock_block(&p->clock, frames, tempo, has_pos, pos, bar_start, bar_len);
     p->core.grid = clock_grid(&p->clock);
+    atomic_store_explicit(&p->tempo_ui, p->clock.tempo, memory_order_relaxed);
     int nout = strum_block(&p->core, start, clock_samples_per_beat(&p->clock), p->clock.tempo, frames,
                            p->in, nin, p->out, MAX_OUT);
     if (p->log) log_block(p, pr, start, nin, nout);
@@ -328,8 +375,8 @@ static bool pa_from_text(const clap_plugin_t *pl, clap_id id, const char *s, dou
 
 static void pa_flush(const clap_plugin_t *pl, const clap_input_events_t *in, const clap_output_events_t *out)
 {
-    (void)out;
     plug *p = pl->plugin_data;
+    drain_gestures(p, out);
     uint32_t n = in->size(in);
     for (uint32_t i = 0; i < n; ++i) {
         const clap_event_header_t *h = in->get(in, i);
@@ -347,7 +394,7 @@ static bool st_save(const clap_plugin_t *pl, const clap_ostream_t *os)
     plug *p = pl->plugin_data;
     strum_params v;
     for (int i = 0; i < STRUM_NPARAMS; ++i) v.v[i] = pv_get(p, i);
-    size_t len = strum_state_save(&v, &p->bank, p->state_buf, sizeof p->state_buf), at = 0;
+    size_t len = strum_state_save_view(&v, &p->bank, &p->view, p->state_buf, sizeof p->state_buf), at = 0;
     while (at < len) {
         int64_t w = os->write(os, p->state_buf + at, len - at);
         if (w <= 0) return false;
@@ -369,7 +416,8 @@ static bool st_load(const clap_plugin_t *pl, const clap_istream_t *is)
     }
     if (len == 0) return true;                 /* пустое состояние: остаются текущие значения */
     strum_params v;
-    if (!strum_state_load(&v, &p->bank, p->state_buf, len)) return false;
+    if (!strum_state_load_view(&v, &p->bank, &p->view, p->state_buf, len)) return false;
+    ++p->load_version;
     strum_bank3_publish(&p->bank3, &p->bank);         /* банк раньше Slot: новый слот не играет старый банк */
     for (int i = 0; i < STRUM_NPARAMS; ++i) pv_set(p, i, v.v[i]);
     if (p->host_params) p->host_params->rescan(p->host, CLAP_PARAM_RESCAN_VALUES);
@@ -377,6 +425,145 @@ static bool st_load(const clap_plugin_t *pl, const clap_istream_t *is)
 }
 
 static const clap_plugin_state_t k_state = { st_save, st_load };
+
+/* ---------- окно (docs/design/gui-tech.md) ---------- */
+
+static double m_param(void *ctx, int idx) { return pv_get(ctx, idx); }
+
+/* Жест окна: значение сразу в pv (аудио возьмёт в начале блока, get_value и save видят сразу), жест — в очередь.
+ * BEGIN и SET входят, только если свободно не меньше 2 мест; END входит всегда, если вошёл его BEGIN. */
+static void m_edit(void *ctx, int kind, int idx, double v)
+{
+    plug *p = ctx;
+    if (idx < 0 || idx >= STRUM_NPARAMS) return;
+    v = strum_param_clamp(idx, v);
+    if (kind == STRUM_EDIT_SET) pv_set(p, idx, v);
+    unsigned w = atomic_load_explicit(&p->gq_w, memory_order_relaxed);
+    unsigned used = w - atomic_load_explicit(&p->gq_r, memory_order_acquire);
+    bool put;
+    if (kind == STRUM_EDIT_END) { put = p->gq_open[idx] && used < GQ_CAP; p->gq_open[idx] = false; }
+    else if (kind == STRUM_EDIT_BEGIN) { put = used + 2 <= GQ_CAP; p->gq_open[idx] = put; }
+    else put = p->gq_open[idx] && used + 2 <= GQ_CAP;
+    if (put) {
+        p->gq[w % GQ_CAP] = (gesture){ kind, idx, v };
+        atomic_store_explicit(&p->gq_w, w + 1, memory_order_release);
+        if (p->host_params && p->host_params->request_flush) p->host_params->request_flush(p->host);
+    }
+    hostlog_main(p->log, kind == STRUM_EDIT_BEGIN ? "gui begin" : kind == STRUM_EDIT_SET ? "gui set" : "gui end", idx, v, put);
+}
+
+/* Правка удара (gui-tech 4.3): банк главного потока → тройной буфер; хосту — mark_dirty прямо (главный поток). */
+static void m_bank_edited(void *ctx, bool first)
+{
+    plug *p = ctx;
+    strum_bank3_publish(&p->bank3, &p->bank);
+    if (first && p->host_state && p->host_state->mark_dirty) p->host_state->mark_dirty(p->host);
+    hostlog_main(p->log, "gui bank", first, p->host_state != NULL, 0);
+}
+
+static double m_tempo(void *ctx) { return atomic_load_explicit(&((plug *)ctx)->tempo_ui, memory_order_relaxed); }
+
+static void m_resize(void *ctx, uint32_t w, uint32_t h)
+{
+    plug *p = ctx;
+    bool ok = p->host_gui && p->host_gui->request_resize && p->host_gui->request_resize(p->host, w, h);
+    hostlog_main(p->log, "gui request_resize", w, h, ok);
+}
+
+static void m_log(void *ctx, const char *what, double a, double b, double c) { hostlog_main(((plug *)ctx)->log, what, a, b, c); }
+
+static bool g_is_api(const clap_plugin_t *pl, const char *api, bool floating)
+{
+    (void)pl;
+    return !floating && api && !strcmp(api, CLAP_WINDOW_API_WIN32);
+}
+static bool g_preferred(const clap_plugin_t *pl, const char **api, bool *floating)
+{
+    (void)pl;
+    *api = CLAP_WINDOW_API_WIN32; *floating = false;
+    return true;
+}
+static bool g_create(const clap_plugin_t *pl, const char *api, bool floating)
+{
+    plug *p = pl->plugin_data;
+    if (!g_is_api(pl, api, floating)) return false;
+    if (p->gui) return true;
+    strum_gui_model m = { p, m_param, m_edit, m_bank_edited, m_tempo, m_resize, m_log, &p->bank, &p->view, &p->load_version };
+    p->gui = strum_gui_create(&m);
+    hostlog_main(p->log, "gui create", p->gui != NULL, 0, 0);
+    return p->gui != NULL;
+}
+static void g_destroy(const clap_plugin_t *pl)
+{
+    plug *p = pl->plugin_data;
+    hostlog_main(p->log, "gui destroy", 0, 0, 0);
+    if (p->gui) strum_gui_destroy(p->gui);
+    p->gui = NULL;
+}
+static bool g_set_scale(const clap_plugin_t *pl, double s)
+{
+    plug *p = pl->plugin_data;
+    hostlog_main(p->log, "gui set_scale", s, 0, 0);
+    if (!p->gui) return false;
+    strum_gui_set_scale(p->gui, s);
+    return true;
+}
+static bool g_get_size(const clap_plugin_t *pl, uint32_t *w, uint32_t *h)
+{
+    plug *p = pl->plugin_data;
+    if (!p->gui) return false;
+    strum_gui_size(p->gui, w, h);
+    hostlog_main(p->log, "gui get_size", *w, *h, 0);
+    return true;
+}
+static bool g_can_resize(const clap_plugin_t *pl) { (void)pl; return false; }
+static bool g_hints(const clap_plugin_t *pl, clap_gui_resize_hints_t *h) { (void)pl; (void)h; return false; }
+static bool g_adjust(const clap_plugin_t *pl, uint32_t *w, uint32_t *h) { return g_get_size(pl, w, h); }
+static bool g_set_size(const clap_plugin_t *pl, uint32_t w, uint32_t h)
+{
+    uint32_t cw, ch;
+    return g_get_size(pl, &cw, &ch) && cw == w && ch == h;
+}
+static bool g_set_parent(const clap_plugin_t *pl, const clap_window_t *win)
+{
+    plug *p = pl->plugin_data;
+    bool ok = p->gui && win && strum_gui_set_parent(p->gui, win->win32);
+    hostlog_main(p->log, "gui set_parent ok", ok, 0, 0);
+    return ok;
+}
+static bool g_set_transient(const clap_plugin_t *pl, const clap_window_t *win) { (void)pl; (void)win; return false; }
+static void g_suggest_title(const clap_plugin_t *pl, const char *t) { (void)pl; (void)t; }
+static bool g_show(const clap_plugin_t *pl)
+{
+    plug *p = pl->plugin_data;
+    if (!p->gui) return false;
+    strum_gui_show(p->gui, true);
+    return true;
+}
+static bool g_hide(const clap_plugin_t *pl)
+{
+    plug *p = pl->plugin_data;
+    if (!p->gui) return false;
+    strum_gui_show(p->gui, false);
+    return true;
+}
+
+static const clap_plugin_gui_t k_gui = {
+    g_is_api, g_preferred, g_create, g_destroy, g_set_scale, g_get_size, g_can_resize, g_hints,
+    g_adjust, g_set_size, g_set_parent, g_set_transient, g_suggest_title, g_show, g_hide
+};
+
+/* Частное расширение «strum.gui-key»: клавиши ввода числа из onKeyDown обёртки VST3
+ * (patches/clap-wrapper/gui-key.patch). true — окно взяло клавишу, иначе она остаётся хосту. */
+typedef struct { bool (*key)(const clap_plugin_t *pl, int ch, int code); } strum_gui_key_ext;
+static bool k_key(const clap_plugin_t *pl, int ch, int code)
+{
+    plug *p = pl->plugin_data;
+    bool took = p->gui && strum_gui_key(p->gui, ch, code);
+    hostlog_main(p->log, "gui key", ch, code, took);
+    return took;
+}
+static const strum_gui_key_ext k_gui_key = { k_key };
 
 /* ---------- порты ---------- */
 
@@ -421,6 +608,8 @@ static const void *s_get_extension(const clap_plugin_t *pl, const char *id)
     if (!strcmp(id, CLAP_EXT_NOTE_PORTS))  return &k_note_ports;
     if (!strcmp(id, CLAP_EXT_PARAMS))      return &k_params;
     if (!strcmp(id, CLAP_EXT_STATE))       return &k_state;
+    if (!strcmp(id, CLAP_EXT_GUI))         return &k_gui;
+    if (!strcmp(id, "strum.gui-key"))      return &k_gui_key;
     return NULL;
 }
 static void s_on_main_thread(const clap_plugin_t *pl) { hostlog_flush(((plug *)pl->plugin_data)->log); }
@@ -435,6 +624,9 @@ static const clap_plugin_t *s_create(const clap_host_t *host)
     strum_bank3_init(&p->bank3, &p->bank);
     p->core.bank = strum_bank3_acquire(&p->bank3);
     for (int i = 0; i < STRUM_NPARAMS; ++i) pv_set(p, i, p->core.params.v[i]);
+    strum_view_defaults(&p->view);
+    atomic_init(&p->tempo_ui, 120.0);                  /* до первого блока лента рисуется на 120 */
+    atomic_init(&p->gq_w, 0u); atomic_init(&p->gq_r, 0u);
     clock_reset(&p->clock, 48000);
     p->plugin.desc             = &k_desc;
     p->plugin.plugin_data      = p;

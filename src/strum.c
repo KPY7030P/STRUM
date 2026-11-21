@@ -58,9 +58,13 @@ static const strum_step *step_at(const strum *s, uint64_t no)
 
 /* Swing (этап 5): нечётный шаг общего счётчика (не шаг рисунка: при нечётной длине рисунка оттяжка остаётся на
  * сетке) стартует позже своей точки сетки на Swing · полупериод / 3 (100 % = триоль). Сетка не сдвигается. */
+double strum_swing_shift(double swing, uint64_t no, double step)
+{
+    return (no & 1) ? swing / 100.0 * step / 3.0 : 0.0;
+}
 static double swing_shift(const strum *s, uint64_t no, double step)
 {
-    return (no & 1) ? param(s, STRUM_I_SWING) / 100.0 * step / 3.0 : 0.0;
+    return strum_swing_shift(param(s, STRUM_I_SWING), no, step);
 }
 
 /* Шаг no рисунка стартует в beat; grid — его точка сетки (у первого шага g0; у остальных beat = grid + swing).
@@ -83,29 +87,14 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     s->next_beat = next + swing_shift(s, no + adv, step);
     s->next_step = no + adv;
     if (sp->type == STRUM_STEP_REST) return;
-    /* струны: все, нижние 3, верхние 3 (held — по высоте) */
-    int lo = 0, hi = n;
-    if (sp->str == STRUM_STR_LOW && n > 3) hi = 3;
-    if (sp->str == STRUM_STR_HIGH && n > 3) lo = n - 3;
-    int m = hi - lo;
-    const strum_held *play[STRUM_CHORD_NOTES];          /* струны в порядке игры */
-    float in_vel[STRUM_CHORD_NOTES];
-    for (int k = 0; k < m; ++k) {
-        play[k] = &held[sp->type == STRUM_STEP_U ? hi - 1 - k : lo + k];
-        in_vel[k] = play[k]->vel;
-    }
     /* мс → доли по темпу на старте удара; последняя струна — не дальше 0.95 от настоящего времени до старта
      * следующего удара (с оттяжкой swing) */
-    double bpms = s->tempo / 60000.0, limit = 0.95 * (s->next_beat - beat), gate;
+    float held_vel[STRUM_CHORD_NOTES];
+    for (int k = 0; k < n; ++k) held_vel[k] = held[k].vel;
     strum_feel feel = { param(s, STRUM_I_FOLLOW) / 100.0, param(s, STRUM_I_HUM_T), param(s, STRUM_I_HUM_V), &s->rng };
-    double off[STRUM_CHORD_NOTES]; float vel[STRUM_CHORD_NOTES];
-    if (sp->type == STRUM_STEP_X) {
-        strum_mute_layout(sp->st.start, m, bpms, limit, &feel, in_vel, off, vel);
-        gate = STRUM_MUTE_LEN_MS * bpms;
-    } else {
-        strum_layout(&sp->st, m, bpms, limit, &feel, in_vel, off, vel);
-        gate = param(s, STRUM_I_GATE) * step;
-    }
+    int str[STRUM_CHORD_NOTES]; double off[STRUM_CHORD_NOTES], gate; float vel[STRUM_CHORD_NOTES];
+    int m = strum_step_layout(sp, n, s->tempo / 60000.0, 0.95 * (s->next_beat - beat), param(s, STRUM_I_GATE) * step,
+                              &feel, held_vel, str, off, vel, &gate);
     s->npend = 0;                                       /* несыгранное прошлого удара отменяется */
     for (int k = 0; k < m; ++k) {
         if (vel[k] <= 0) continue;                      /* велосити 0 — струна не играет */
@@ -113,8 +102,35 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
         int i = s->npend++;
         while (i > 0 && s->pend[i - 1].beat > beat + off[k]) { s->pend[i] = s->pend[i - 1]; --i; }
         strum_pending *p = &s->pend[i];
-        p->beat = beat + off[k]; p->ch = play[k]->ch; p->key = play[k]->key; p->vel = vel[k] / 127.0f; p->gate = gate;
+        const strum_held *h = &held[str[k]];
+        p->beat = beat + off[k]; p->ch = h->ch; p->key = h->key; p->vel = vel[k] / 127.0f; p->gate = gate;
     }
+}
+
+int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double limit, double gate_beats,
+                      const strum_feel *feel, const float held_vel[], int str[], double off[], float vel[], double *len)
+{
+    *len = 0;
+    if (sp->type == STRUM_STEP_REST || n <= 0) return 0;
+    if (n > STRUM_CHORD_NOTES) n = STRUM_CHORD_NOTES;
+    /* струны: все, нижние 3, верхние 3 (по высоте) */
+    int lo = 0, hi = n;
+    if (sp->str == STRUM_STR_LOW && n > 3) hi = 3;
+    if (sp->str == STRUM_STR_HIGH && n > 3) lo = n - 3;
+    int m = hi - lo;
+    float in_vel[STRUM_CHORD_NOTES];                    /* в порядке игры: вверх — сверху вниз по высоте */
+    for (int k = 0; k < m; ++k) {
+        str[k] = sp->type == STRUM_STEP_U ? hi - 1 - k : lo + k;
+        in_vel[k] = held_vel ? held_vel[str[k]] : 1.0f;
+    }
+    if (sp->type == STRUM_STEP_X) {
+        strum_mute_layout(sp->st.start, m, beats_per_ms, limit, feel, in_vel, off, vel);
+        *len = STRUM_MUTE_LEN_MS * beats_per_ms;
+    } else {
+        strum_layout(&sp->st, m, beats_per_ms, limit, feel, in_vel, off, vel);
+        *len = gate_beats;
+    }
+    return m;
 }
 
 /* Всё, что выходит в сэмпл раньше x. При равном моменте: note-off, окно аккорда, старт удара, note-on. */

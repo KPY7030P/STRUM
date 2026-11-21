@@ -401,8 +401,53 @@ static void test5(void)
     CHECK(y.v[STRUM_I_DIVISION] == 5 && y.v[STRUM_I_RELEASE_STOPS] == 0 && y.v[STRUM_I_CHORD_WINDOW] == 20 &&
           y.v[STRUM_I_GATE] == 3 && y.v[STRUM_I_CHORD_CHANGE] == 0 && y.v[STRUM_I_SLOT] == 0,
           "состояние этапа 1: %g %g %g %g %g %g", y.v[0], y.v[1], y.v[2], y.v[3], y.v[4], y.v[5]);
-    CHECK(strum_state_save(&y, &bk, b, sizeof b) == STRUM_STATE_MAX_BYTES, "сохранение: %d пар и банк", STRUM_NPARAMS);
-    CHECK(strum_state_save(&y, &bk, b, STRUM_STATE_MAX_BYTES - 1) == 0, "мало места — 0");
+    CHECK(strum_state_save(&y, &bk, b, sizeof b) == STRUM_STATE_MAX_BYTES - STRUM_STATE_VIEW_BYTES, "сохранение: %d пар и банк", STRUM_NPARAMS);
+    CHECK(strum_state_save(&y, &bk, b, STRUM_STATE_MAX_BYTES - STRUM_STATE_VIEW_BYTES - 1) == 0, "мало места — 0");
+
+    /* блок VIEW (этап 8): круг, без блока — по умолчанию, вне диапазона — к краю */
+    strum_view vw = { STRUM_TAB_FEEL, 11, 0 }, vr;
+    len = strum_state_save_view(&p, &bk, &vw, b, sizeof b);
+    CHECK(len == STRUM_STATE_MAX_BYTES, "сохранение с VIEW: %d байт", (int)len);
+    CHECK(strum_state_load_view(&q, &bk2, &vr, b, len) && !memcmp(&vw, &vr, sizeof vw) && !memcmp(&p, &q, sizeof p) &&
+          bank_eq(&bk2, &bk), "круг VIEW");
+    CHECK(strum_state_load(&q, &bk2, b, len), "VIEW не мешает чтению без вида");
+    len = strum_state_save(&p, &bk, b, sizeof b);
+    CHECK(strum_state_load_view(&q, &bk2, &vr, b, len) && vr.tab == STRUM_TAB_STROKE && vr.sel == 0 && vr.link == 1,
+          "нет VIEW — вид по умолчанию");
+    uint8_t vb[8 + 12 + 24];
+    memcpy(vb, "STRM", 4);
+    uint32_t vh[4] = { 1, 2, 4 + 24, 2 }; memcpy(vb + 4, vh, 16);
+    uint32_t f2 = STRUM_VF_SEL; double v2 = 40; memcpy(vb + 20, &f2, 4); memcpy(vb + 24, &v2, 8);
+    uint32_t f9 = 9; double v9 = 1; memcpy(vb + 32, &f9, 4); memcpy(vb + 36, &v9, 8);
+    CHECK(strum_state_load_view(&q, &bk2, &vr, vb, sizeof vb) && vr.sel == 15 && vr.tab == STRUM_TAB_STROKE,
+          "VIEW: шаг 40 → 15, неизвестное поле пропущено");
+}
+
+/* Раскладка шага (этап 8): та же функция, что играет ядро, — окно рисует ею ленту. Струны и порядок по STR. */
+static void test_layout(void)
+{
+    printf("сц.L раскладка шага\n");
+    int str[6]; double off[6], len; float vel[6];
+    strum_step d = strum_step_default(STRUM_STEP_D), u = strum_step_default(STRUM_STEP_U);
+    strum_step x = strum_step_default(STRUM_STEP_X), r = strum_step_default(STRUM_STEP_REST);
+    double bpms = 120 / 60000.0;
+    int m = strum_step_layout(&d, 6, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len);
+    CHECK(m == 6 && str[0] == 0 && str[5] == 5 && off[0] == 0 && fabs(off[5] - 45 * bpms) < 1e-12 && len == 0.5 &&
+          vel[0] == 100 && vel[5] == 81, "вниз: 6 струн снизу вверх, TIME 45");
+    m = strum_step_layout(&u, 6, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len);
+    CHECK(m == 6 && str[0] == 5 && str[5] == 0, "вверх: сверху вниз");
+    u.str = STRUM_STR_HIGH;
+    m = strum_step_layout(&u, 6, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len);
+    CHECK(m == 3 && str[0] == 5 && str[2] == 3, "вверх HIGH: 5, 4, 3");
+    d.str = STRUM_STR_LOW;
+    m = strum_step_layout(&d, 3, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len);
+    CHECK(m == 3, "LOW на аккорде из 3 — все");
+    m = strum_step_layout(&x, 6, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len);
+    CHECK(m == 6 && fabs(len - 35 * bpms) < 1e-12 && vel[3] == 70, "глушение: 35 мс, одна сила");
+    CHECK(strum_step_layout(&r, 6, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len) == 0, "пауза — 0 струн");
+    d = strum_step_default(STRUM_STEP_D); d.st.time_ms = 200;
+    m = strum_step_layout(&d, 6, bpms, 0.2, 0.5, NULL, NULL, str, off, vel, &len);
+    CHECK(off[5] == 0.2, "предел 0.95 держит последнюю струну: %g", off[5]);
 }
 
 static void test6(void)
@@ -1555,6 +1600,7 @@ int main(void)
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
     test27(); test28(); test29(); test30(); test31();
+    test_layout();
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
     if (g_fail) printf("ошибок: %d\n", g_fail);
     return g_fail ? 1 : 0;
