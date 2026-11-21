@@ -2,7 +2,7 @@
 
     python tools/check_live_recording.py [путь к .als] [--sr 48000] [-v]
     python tools/check_live_recording.py --plugin build/tests/clap_host.exe build/out/STRUM.clap [блок]
-    --bars A-B: сверять только ноты, что начинаются в тактах A..B (для tools/live_auto.py)
+    --bars A-B: сверять только ноты, что начинаются в тактах A..B (после прогона ableton-probe)
 
 Второй вид — без Live: тот же сценарий прогоняется через настоящий STRUM.clap в мини-хосте, и его выход
 сверяется так же, как запись (проверяет и плагин, и саму сверку до похода в Live).
