@@ -9,6 +9,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "gui.h"
+#include "bankfile.h"
 #include "params.h"
 #include "strum.h"
 #include "font5x7.h"
@@ -52,6 +53,7 @@ static const char *const k_dir_name[STRUM_STEP_TYPES] = { "DOWN", "UP", "MUTE", 
 #define DVH 18
 #define RELX 134
 #define SLOTX 164
+#define IOX 314          /* дискета; папка — IOX + 18 */
 static const int k_thick[6] = { 3, 3, 2, 2, 1, 1 };
 static int row_y(int i) { return 52 + 18 * i; }
 static const char *const k_tab_name[STRUM_TABS] = { "CHORD", "STROKE", "FEEL" };
@@ -95,7 +97,7 @@ typedef struct { cellref r; int x, y, w, h; bool off; const char *label; } cellb
 #define MAX_CELLS 8
 
 /* ---------- элементы под мышью ---------- */
-enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL };
+enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO };   /* E_IO: 0 дискета, 1 папка */
 typedef struct { int kind, i; cellref r; } elem;
 
 struct strum_gui {
@@ -390,6 +392,13 @@ static void cross(int x, int y, int s, uint32_t c)
     for (int i = -s; i <= s; ++i) { fill(x + i, y + i, 1, 1, c); fill(x + i, y - i, 1, 1, c); }
 }
 
+/* Значки 12×12 по макету: дискета и папка. */
+static void icon_io(int x, int y, int open, uint32_t c)
+{
+    if (!open) { rim(x, y, 12, 12, c); fill(x + 3, y, 6, 4, c); fill(x + 3, y + 7, 6, 4, c); return; }
+    fill(x, y + 2, 5, 1, c); rim(x, y + 3, 12, 9, c); fill(x + 5, y + 3, 7, 1, c);
+}
+
 static bool hov(strum_gui *g, int kind, int i) { return g->hover.kind == kind && g->hover.i == i; }
 
 static void draw_header(strum_gui *g)
@@ -412,6 +421,11 @@ static void draw_header(strum_gui *g)
         if (h && !on) rim(x, 3, 16, 18, C_RIM);
         snprintf(buf, sizeof buf, "%d", i + 1);
         text_c(buf, x, 16, 8, on ? C_BG : h ? C_TEXT : C_LABEL, 1);
+    }
+    for (int i = 0; i < 2; ++i) {
+        int x = IOX + 18 * i; bool h = hov(g, E_IO, i);
+        if (h) rim(x, 3, 16, 18, C_RIM);
+        icon_io(x + 2, 6, i, h ? C_TEXT : C_LABEL);
     }
     snprintf(buf, sizeof buf, "%.0f", tempo(g));
     text_r(buf, 472, 9, C_LABEL, 1);
@@ -603,6 +617,7 @@ static elem hit(strum_gui *g, int x, int y)
     if (in(x, y, DVX, DVY, DVW, DVH)) { e.kind = E_DIV; return e; }
     if (in(x, y, RELX, 3, 18, 18)) { e.kind = E_REL; return e; }
     for (int i = 0; i < STRUM_SLOTS; ++i) if (in(x, y, SLOTX + 18 * i, 3, 16, 18)) { e.kind = E_SLOT; e.i = i; return e; }
+    for (int i = 0; i < 2; ++i) if (in(x, y, IOX + 18 * i, 3, 16, 18)) { e.kind = E_IO; e.i = i; return e; }
     int len = pat_len(cur_pat(g));
     double sw = (double)LW / len;
     if (in(x, y, 456, 38, 10, 12)) { e.kind = E_LEN; e.i = -1; return e; }
@@ -673,6 +688,7 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
                  strum_division_names[(int)strum_param_clamp(STRUM_I_DIVISION, P(g, STRUM_I_DIVISION))]);
         break;
     case E_ITEM: snprintf(buf, cap, "DIVISION %s", strum_division_names[e->i]); break;
+    case E_IO: snprintf(buf, cap, "%s", e->i ? "LOAD BANK FROM A FILE" : "SAVE BANK OF 8 SLOTS TO A FILE"); break;
     case E_REL:
         snprintf(buf, cap, "%s", P(g, STRUM_I_RELEASE_STOPS) >= 0.5 ? "RELEASE STOPS ON: LETTING GO CANCELS UNPLAYED STRINGS"
                                                                    : "RELEASE STOPS OFF: THE STARTED STROKE PLAYS TO THE END");
@@ -898,6 +914,36 @@ bool strum_gui_key(strum_gui *g, int ch, int code)
     return true;
 }
 
+/* ---------- файл банка (этап 10) ---------- */
+
+static void say(strum_gui *g, const char *t)
+{
+    snprintf(g->msg, sizeof g->msg, "%s", t);
+    g->msg_t = GetTickCount();
+    redraw(g);
+}
+
+/* Выбор файла. STRUM_TEST_BANKFILE (только автотест) подставляет путь вместо окна Windows. */
+static bool pick_file(strum_gui *g, bool save, wchar_t *path, int cap)
+{
+    DWORD n = GetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", path, (DWORD)cap);
+    if (n > 0 && n < (DWORD)cap) return true;
+    return save ? strum_bankfile_dialog_save(g->wnd, path, cap) : strum_bankfile_dialog_open(g->wnd, path, cap);
+}
+
+/* Дискета (save) и папка. Загрузка — правка банка, как правка удара: чужой или битый файл банк не трогает. */
+static void bank_file(strum_gui *g, bool save)
+{
+    static strum_bank nb;
+    wchar_t path[MAX_PATH];
+    if (!pick_file(g, save, path, MAX_PATH)) return;           /* отмена */
+    if (save) { say(g, strum_bankfile_save(path, g->m.bank) ? "BANK SAVED" : "SAVE FAILED"); return; }
+    if (!strum_bankfile_load(path, &nb)) { say(g, "NOT A STRUM BANK FILE"); return; }
+    *g->m.bank = nb;
+    bank_edited(g, true);
+    say(g, "BANK LOADED");
+}
+
 /* ---------- мышь ---------- */
 
 static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
@@ -919,6 +965,7 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
     switch (e.kind) {
     case E_DIV: g->menu = true; redraw(g); break;
     case E_REL: edit_once(g, STRUM_I_RELEASE_STOPS, P(g, STRUM_I_RELEASE_STOPS) >= 0.5 ? 0 : 1); break;
+    case E_IO: bank_file(g, e.i == 0); break;
     case E_SLOT:
         if (e.i == slot) break;
         if (ctrl) {                                     /* копия слота: сначала банк, потом Slot (как st_load) */

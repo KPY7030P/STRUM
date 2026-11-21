@@ -32,6 +32,7 @@ void strum_view_defaults(strum_view *v);
 #define STRUM_STATE_PARAMS_BYTES (12 + STRUM_NPARAMS * 12)
 #define STRUM_STATE_BANK_BYTES   (12 + STRUM_SLOTS * (8 + STRUM_STEPS * (4 + STRUM_SF_N * 12)))
 #define STRUM_STATE_VIEW_BYTES   (12 + STRUM_VF_N * 12)
+#define STRUM_STATE_BANK_FILE_BYTES (8 + STRUM_STATE_BANK_BYTES)
 #define STRUM_STATE_MAX_BYTES    (8 + STRUM_STATE_PARAMS_BYTES + STRUM_STATE_VIEW_BYTES + STRUM_STATE_BANK_BYTES)
 
 /* Возвращает число байт (0, если cap мало). view NULL — без блока VIEW. */
@@ -43,5 +44,10 @@ size_t strum_state_save_view(const strum_params *p, const strum_bank *b, const s
 bool   strum_state_load(strum_params *p, strum_bank *b, const uint8_t *buf, size_t len);
 /* То же и вид окна: нет блока VIEW (проекты до этапа 8) — вид по умолчанию. view NULL — блок пропускается. */
 bool   strum_state_load_view(strum_params *p, strum_bank *b, strum_view *view, const uint8_t *buf, size_t len);
+
+/* Файл банка (этап 10): заголовок и один блок BANK, тот же код, что в проекте. Возвращает число байт (0, если cap мало). */
+size_t strum_state_save_bank(const strum_bank *b, uint8_t *buf, size_t cap);
+/* Нет заголовка, чужая версия, нет блока BANK, обрезан или повреждён — false, b не меняется. */
+bool   strum_state_load_bank(strum_bank *b, const uint8_t *buf, size_t len);
 
 #endif

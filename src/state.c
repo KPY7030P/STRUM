@@ -44,6 +44,30 @@ static void set_step_field(strum_step *s, uint32_t f, double v)
 
 void strum_view_defaults(strum_view *v) { v->tab = STRUM_TAB_STROKE; v->sel = 0; v->link = 1; }
 
+/* Блок BANK целиком (STRUM_STATE_BANK_BYTES байт); возвращает конец. */
+static uint8_t *write_bank_block(uint8_t *q, const strum_bank *b)
+{
+    put32(q, STRUM_STATE_BLOCK_BANK);
+    put32(q + 4, (uint32_t)(STRUM_STATE_BANK_BYTES - 8));
+    put32(q + 8, STRUM_SLOTS);
+    q += 12;
+    for (int s = 0; s < STRUM_SLOTS; ++s) {
+        const strum_pattern *pt = &b->slot[s];
+        put32(q, (uint32_t)pt->len);
+        put32(q + 4, STRUM_STEPS);
+        q += 8;
+        for (int k = 0; k < STRUM_STEPS; ++k) {
+            put32(q, STRUM_SF_N);
+            q += 4;
+            for (uint32_t f = 1; f <= STRUM_SF_N; ++f, q += 12) {
+                put32(q, f);
+                put64(q + 4, step_field(&pt->step[k], f));
+            }
+        }
+    }
+    return q;
+}
+
 size_t strum_state_save(const strum_params *p, const strum_bank *b, uint8_t *buf, size_t cap)
 {
     return strum_state_save_view(p, b, NULL, buf, cap);
@@ -72,24 +96,7 @@ size_t strum_state_save_view(const strum_params *p, const strum_bank *b, const s
         q += 12;
         for (uint32_t f = 1; f <= STRUM_VF_N; ++f, q += 12) { put32(q, f); put64(q + 4, vf[f - 1]); }
     }
-    put32(q, STRUM_STATE_BLOCK_BANK);
-    put32(q + 4, (uint32_t)(STRUM_STATE_BANK_BYTES - 8));
-    put32(q + 8, STRUM_SLOTS);
-    q += 12;
-    for (int s = 0; s < STRUM_SLOTS; ++s) {
-        const strum_pattern *pt = &b->slot[s];
-        put32(q, (uint32_t)pt->len);
-        put32(q + 4, STRUM_STEPS);
-        q += 8;
-        for (int k = 0; k < STRUM_STEPS; ++k) {
-            put32(q, STRUM_SF_N);
-            q += 4;
-            for (uint32_t f = 1; f <= STRUM_SF_N; ++f, q += 12) {
-                put32(q, f);
-                put64(q + 4, step_field(&pt->step[k], f));
-            }
-        }
-    }
+    q = write_bank_block(q, b);
     return (size_t)(q - buf);
 }
 
@@ -171,5 +178,37 @@ bool strum_state_load_view(strum_params *p, strum_bank *b, strum_view *view, con
     *p = r;
     *b = rb;
     if (view) *view = rv;
+    return true;
+}
+
+/* ---------- файл банка: заголовок и один блок BANK ---------- */
+
+size_t strum_state_save_bank(const strum_bank *b, uint8_t *buf, size_t cap)
+{
+    if (cap < STRUM_STATE_BANK_FILE_BYTES) return 0;
+    memcpy(buf, "STRM", 4);
+    put32(buf + 4, STRUM_STATE_VERSION);
+    return (size_t)(write_bank_block(buf + 8, b) - buf);
+}
+
+bool strum_state_load_bank(strum_bank *b, const uint8_t *buf, size_t len)
+{
+    if (len < 8 || memcmp(buf, "STRM", 4) || get32(buf + 4) != STRUM_STATE_VERSION) return false;
+    strum_bank rb = strum_factory_bank;
+    bool have = false;
+    size_t at = 8;
+    while (at < len) {
+        if (len - at < 8) return false;
+        uint32_t type = get32(buf + at), blen = get32(buf + at + 4);
+        at += 8;
+        if (blen > len - at) return false;
+        if (type == STRUM_STATE_BLOCK_BANK) {
+            if (have || !load_bank(&rb, buf + at, blen)) return false;
+            have = true;
+        }
+        at += blen;
+    }
+    if (!have) return false;                                /* нет блока BANK — это не файл банка */
+    *b = rb;
     return true;
 }

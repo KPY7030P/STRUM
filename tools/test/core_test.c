@@ -3,6 +3,7 @@
 #include "../../src/strum.h"
 #include "../../src/clock.h"
 #include "../../src/state.h"
+#include "../../src/bankfile.h"
 #include "mockup_chords.h"
 #include <math.h>
 #include <stdio.h>
@@ -1589,6 +1590,59 @@ static void test31(void)
     check_pairs("сц.31");
 }
 
+/* Файл банка: круг «банк → файл → банк», чужой, битый и обрезанный файл, банк остаётся как был. */
+static bool put_file(const wchar_t *path, const uint8_t *d, size_t n)
+{
+    FILE *f = _wfopen(path, L"wb"); if (!f) return false;
+    bool ok = fwrite(d, 1, n, f) == n; fclose(f); return ok;
+}
+static void test32(void)
+{
+    printf("сц.32 файл банка\n");
+    const wchar_t *path = L"core_test_bank.tmp";
+    static strum_bank bk, r, keep;
+    bk = strum_factory_bank;
+    bk.slot[2].len = 11;
+    bk.slot[6].step[9] = (strum_step){ STRUM_STEP_X, STRUM_STR_LOW, { 77.5, -33, 12, 99 } };
+    CHECK(strum_bankfile_save(path, &bk), "запись файла");
+    r = strum_factory_bank; r.slot[0].len = 3;
+    CHECK(strum_bankfile_load(path, &r) && bank_eq(&bk, &r), "круг банк → файл → банк");
+    static uint8_t b[STRUM_STATE_BANK_FILE_BYTES + 16];
+    size_t len = strum_state_save_bank(&bk, b, sizeof b);
+    CHECK(len == STRUM_STATE_BANK_FILE_BYTES && !memcmp(b, "STRM", 4), "файл: заголовок и блок BANK, %zu байт", len);
+    CHECK(strum_state_save_bank(&bk, b, len - 1) == 0, "мало места — 0");
+    keep = bk; keep.slot[1].len = 5; r = keep;                 /* банк «до» — не равен файлу */
+    CHECK(!strum_bankfile_load(L"core_test_no_such_file.tmp", &r) && bank_eq(&keep, &r), "нет файла: отвергнут, банк цел");
+    /* обрезанный: каждая длина короче — отвергнут */
+    int bad = 0;
+    for (size_t n = 0; n < len; n += (n < 64 || n + 64 > len) ? 1 : 97)   /* файл на диске: все длины у краёв, шаг 97 внутри */
+        if (!put_file(path, b, n) || strum_bankfile_load(path, &r) || !bank_eq(&keep, &r)) bad++;
+    CHECK(bad == 0, "обрезанный файл (длина %zu): ошибок %d", len, bad);
+    /* чужой формат */
+    static uint8_t c[STRUM_STATE_BANK_FILE_BYTES + 16];
+    memcpy(c, b, len); memcpy(c, "RIFF", 4);
+    CHECK(put_file(path, c, len) && !strum_bankfile_load(path, &r) && bank_eq(&keep, &r), "чужой заголовок");
+    memcpy(c, b, len); c[4] = 9;
+    CHECK(put_file(path, c, len) && !strum_bankfile_load(path, &r) && bank_eq(&keep, &r), "чужая версия");
+    /* состояние плагина без блока BANK (этапы 1-3) — не файл банка */
+    strum_params p; strum_params_defaults(&p);
+    static uint8_t st[STRUM_STATE_MAX_BYTES];
+    size_t sl = strum_state_save(&p, &bk, st, sizeof st);
+    size_t pb = 8 + STRUM_STATE_PARAMS_BYTES;                  /* заголовок и PARAMS */
+    CHECK(sl > pb && put_file(path, st, pb) && !strum_bankfile_load(path, &r) && bank_eq(&keep, &r), "без блока BANK");
+    /* повреждён: у шага пар больше, чем данных */
+    memcpy(c, b, len); w32(c + 8 + 8 + 4 + 8, 1000);
+    CHECK(put_file(path, c, len) && !strum_bankfile_load(path, &r) && bank_eq(&keep, &r), "битый BANK");
+    /* лишние данные после блока: короткий хвост — битый; длинный — не наш */
+    memcpy(c, b, len); c[len] = 1;
+    CHECK(put_file(path, c, len + 1) && !strum_bankfile_load(path, &r) && bank_eq(&keep, &r), "хвост в 1 байт");
+    CHECK(put_file(path, c, len + 16) && !strum_bankfile_load(path, &r) && bank_eq(&keep, &r), "хвост 16 байт");
+    /* пустой файл и текст */
+    CHECK(put_file(path, (const uint8_t *)"", 0) && !strum_bankfile_load(path, &r) && bank_eq(&keep, &r), "пустой файл");
+    CHECK(put_file(path, (const uint8_t *)"hello world, not a bank", 23) && !strum_bankfile_load(path, &r), "текст");
+    _wremove(path);
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -1599,7 +1653,7 @@ int main(void)
     test14(); test15(); test16(0); test16(1);
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
-    test27(); test28(); test29(); test30(); test31();
+    test27(); test28(); test29(); test30(); test31(); test32();
     test_layout();
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
     if (g_fail) printf("ошибок: %d\n", g_fail);
