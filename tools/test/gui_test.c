@@ -820,6 +820,60 @@ static void t_inactive(void)
     close_inst(&x);
 }
 
+/* Дискета и папка (этап 10). Окно выбора файла подменено переменной STRUM_TEST_BANKFILE. */
+static bool file_bytes(const wchar_t *path, uint8_t *b, size_t cap, size_t *n)
+{
+    FILE *f = _wfopen(path, L"rb"); if (!f) return false;
+    *n = fread(b, 1, cap, f); fclose(f); return true;
+}
+static void t_bankfile(inst *x)
+{
+    printf("14. файл банка: дискета и папка\n");
+    const wchar_t *path = L"gui_test_bank.tmp";
+    SetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", path);
+    _wremove(path);
+    static uint8_t a[STRUM_STATE_BANK_FILE_BYTES + 8];
+    static strum_bank keep, fb;
+    size_t na = 0;
+    click(x, 164 + 8, 12, 0);                                   /* слот 1 */
+    process(x->p, 64);
+    /* дискета: файл = банк плагина */
+    CHECK(read_state(x), "state");
+    keep = g_bank;
+    int d0 = g_dirty;
+    click(x, 314 + 8, 12, 0);
+    grab(x); save_bmp("window-bank-saved");
+    CHECK(file_bytes(path, a, sizeof a, &na) && na == STRUM_STATE_BANK_FILE_BYTES, "файл записан: %zu байт", na);
+    CHECK(strum_state_load_bank(&fb, a, na) && !memcmp(&fb, &keep, sizeof fb), "файл = банк плагина");
+    CHECK(g_dirty == d0, "сохранение банк не меняет: mark_dirty %d", g_dirty - d0);
+    /* правка банка, потом папка: банк возвращается из файла */
+    click(x, 52 + 2, 31, 0); click(x, 52 + 2, 31, 0);           /* шаг 1: следующий тип */
+    CHECK(read_state(x) && memcmp(&g_bank, &keep, sizeof keep), "банк правлен");
+    d0 = g_dirty;
+    reset_out();
+    click(x, 332 + 8, 12, 0);
+    process(x->p, 64);
+    CHECK(read_state(x) && !memcmp(&g_bank, &keep, sizeof keep), "папка: банк из файла");
+    CHECK(g_dirty - d0 == 1, "загрузка банка — mark_dirty: %d", g_dirty - d0);
+    CHECK(any_gestures() == 0, "загрузка банка: %d жестов параметров", any_gestures());
+    grab(x); save_bmp("window-bank-loaded");
+    /* чужой файл: отвергнут, банк цел, в подвале сказано */
+    FILE *f = fopen("gui_test_bank.tmp", "wb"); fwrite("not a bank file at all", 1, 22, f); fclose(f);
+    click(x, 52 + 2, 31, 0); click(x, 52 + 2, 31, 0);
+    CHECK(read_state(x), "state"); fb = g_bank;
+    d0 = g_dirty;
+    click(x, 332 + 8, 12, 0);
+    CHECK(read_state(x) && !memcmp(&g_bank, &fb, sizeof fb) && g_dirty == d0, "чужой файл: банк цел, mark_dirty %d", g_dirty - d0);
+    grab(x); save_bmp("window-bank-rejected");
+    /* файл не создаётся мимо: путь в несуществующую папку — банк цел */
+    SetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", L"no_such_dir/x.strumbank");
+    click(x, 314 + 8, 12, 0);
+    CHECK(read_state(x) && !memcmp(&g_bank, &fb, sizeof fb), "сохранение в никуда: банк цел");
+    SetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", NULL);
+    _wremove(path);
+    click(x, 164 + 8, 12, 0);
+}
+
 int main(int argc, char **argv)
 {
     const char *path = argc > 1 ? argv[1] : "build\\out\\STRUM.clap";
@@ -844,6 +898,7 @@ int main(int argc, char **argv)
     t_formula(&x);
     t_entry(&x);
     t_view(&x);
+    t_bankfile(&x);
     close_inst(&x);
     t_life();
     t_threads();
