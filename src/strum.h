@@ -25,7 +25,7 @@ typedef struct {
     double   value;
 } strum_in;
 
-/* Выходное событие (полей для окна нет: запись удара для окна добавляет этап 4). */
+/* Выходное событие. */
 typedef struct {
     uint32_t time;         /* сэмпл в блоке */
     double   beat;         /* когда, в долях часов ядра */
@@ -35,6 +35,25 @@ typedef struct {
 } strum_out;
 
 typedef struct { double beat; int16_t ch, key; float vel; double gate; } strum_pending;
+
+/* Запись удара для окна (этап 11, gui-tech §4.2): ядро пишет её в момент планирования шага, отмену — когда
+ * несыгранные струны отменяются. Время — сэмплы счётчика ядра (strum.samples), сэмпл note-on как у выхода. */
+#define STRUM_MAX_HITS 32         /* записей между двумя опустошениями; лишние отбрасываются (только окно) */
+enum { STRUM_HIT_STROKE, STRUM_HIT_CANCEL };
+typedef struct {
+    uint32_t id;                  /* номер удара от 1; у отмены — номер отменённого */
+    uint8_t  kind, slot, step, type;   /* слот, шаг рисунка (индекс), STRUM_STEP_* (у паузы струн нет) */
+    uint8_t  n, m;                /* нот в аккорде; струн, которые сыграет удар */
+    uint8_t  key[STRUM_CHORD_NOTES];   /* аккорд по высоте (имена нот) */
+    uint8_t  row[STRUM_CHORD_NOTES];   /* струна k в порядке игры: номер по высоте */
+    uint8_t  vel[STRUM_CHORD_NOTES];   /* 1..127 */
+    float    sr;                  /* сэмплов в секунде на старте удара */
+    double   at[STRUM_CHORD_NOTES];    /* сэмпл note-on струны k */
+    double   start, len;          /* старт шага и сэмплов до старта следующего */
+    double   half;                /* полупериод Division, сэмплы (затухание подсветки) */
+    double   end;                 /* конец последней ноты удара */
+    double   cancel;              /* у отмены: сэмпл отмены */
+} strum_hit;
 
 typedef struct {
     strum_params  params;           /* значения; ядро читает их в момент начала удара */
@@ -58,6 +77,15 @@ typedef struct {
 
     bool          release_pending;  /* Chord Change «продолжать»: всё отпущено, решается в конце сэмпла */
     bool          kill_sounding;    /* после forget: погасить звучащее в начале следующего блока */
+
+    /* окно (этап 11): записи ударов; вызывающий забирает их после блока и обнуляет nhit */
+    strum_hit     hit[STRUM_MAX_HITS];
+    int           nhit;
+    uint32_t      hit_id;           /* номер последнего удара */
+    uint32_t      pend_id;          /* номер удара, чьи струны в pend */
+    double        samples;          /* сэмплов до начала следующего блока (счётчик ядра, только растёт) */
+    double        blk_sample;       /* начало текущего блока по счётчику */
+    uint32_t      evt_x;            /* сэмпл блока, события которого сейчас разбираются */
 
     /* выход текущего блока */
     strum_out    *out;

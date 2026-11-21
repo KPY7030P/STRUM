@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(strum LANGUAGES C CXX VERSION 0.8.0)
+project(strum LANGUAGES C CXX VERSION 0.9.0)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -20,7 +20,7 @@ target_compile_options(clap-wrapper-compile-options INTERFACE -Wno-error -Wno-de
 set(STRUM_STATIC_LINK -static -static-libgcc -static-libstdc++)
 
 # ---------- STRUM ----------
-set(STRUM_CORE_SRC src/params.c src/curve.c src/bank.c src/chord.c src/chordgen.c src/voices.c src/strum.c src/clock.c src/state.c src/bankfile.c)
+set(STRUM_CORE_SRC src/params.c src/curve.c src/bank.c src/chord.c src/chordgen.c src/voices.c src/strum.c src/clock.c src/state.c src/bankfile.c src/hitring.c)
 set(STRUM_SRC ${STRUM_CORE_SRC} src/bankfile_win.c src/plugin.c src/hostlog.c src/gui.c)
 
 add_library(strum_clap MODULE ${STRUM_SRC})

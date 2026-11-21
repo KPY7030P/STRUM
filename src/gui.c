@@ -30,6 +30,10 @@
 #define C_TEXT   0xECE4D8u
 #define C_EDIT   0x0C0B0Au
 #define C_ERR    0xE05040u
+#define C_HEAD   0x8A8178u      /* курсор игры [11] */
+#define C_LAST   0x7A7168u      /* последний аккорд [11] */
+#define C_CALM   0xA89C8Eu      /* держимый аккорд [11] */
+#define C_LIT    0xF2E6D0u      /* звучащая струна [11] */
 enum { HI, MID, DK };
 static const uint32_t k_dir[STRUM_STEP_TYPES][3] = {   /* вниз, вверх, глушение, пауза */
     { 0xF0A040u, 0xB07830u, 0x5A3C18u },
@@ -124,6 +128,9 @@ struct strum_gui {
     int      wheel_acc;
     double   snap_pv[STRUM_NPARAMS], snap_tempo;
     unsigned snap_load;
+    double   prev_now;        /* «сейчас» прошлого кадра подсветки; < 0 — кадра ещё не было */
+    bool     live_busy;       /* прошлый кадр что-то показывал из игры: рисовать на каждом тике */
+    double   snap_live;       /* подпись записей ударов на прошлом тике */
 };
 
 static int g_class_users;
@@ -350,6 +357,97 @@ static int lane_stroke(strum_gui *g, const lanegeo *lg, const strum_step *sp, in
                              str, off, vel, len);
 }
 
+/* ---------- подсветка игры (этап 11; ui-concept §6.3, макет v4 live()) ---------- */
+
+typedef struct {
+    int      n;                    /* нот в играющем (последнем) аккорде; 0 — ударов ещё не было */
+    uint8_t  key[STRUM_CHORD_NOTES];
+    bool     calm;                 /* аккорд держится или звучит */
+    float    flash[6];             /* 0..1 по рядам */
+    bool     cursor;
+    int      slot, step;           /* слот и шаг играющего удара, доля времени шага */
+    double   frac;
+    int      cut_step;             /* шаг, у которого струны отменены Release Stops; −1 — нет */
+    unsigned cut_rows;
+} livestate;
+
+/* Затухание подсветки, сэмплы: 60 · (полупериод / 187.5 мс)^2.5 в пределах 25…400 мс (owner-feedback-2, п. 1). */
+static double decay_of(const strum_hit *h)
+{
+    double half_ms = h->half / h->sr * 1000.0;
+    double ms = 60.0 * pow(half_ms / 187.5, 2.5);
+    return (ms < 25 ? 25 : ms > 400 ? 400 : ms) * h->sr / 1000.0;
+}
+
+static void live_state(strum_gui *g, livestate *lv)
+{
+    memset(lv, 0, sizeof *lv);
+    lv->cut_step = -1;
+    strum_hit hs[STRUM_HITRING];
+    int nh = g->m.hits ? g->m.hits(g->m.ctx, hs) : 0;
+    double now = g->m.now ? g->m.now(g->m.ctx) : -1;
+    bool held = g->m.held && g->m.held(g->m.ctx);
+    if (nh == 0 || now < 0) { g->prev_now = now; return; }
+    const strum_hit *cur = NULL;                        /* играющий: последний начавшийся */
+    for (int i = 0; i < nh; ++i)
+        if (hs[i].kind == STRUM_HIT_STROKE && hs[i].start <= now && (!cur || hs[i].id > cur->id)) cur = &hs[i];
+    for (int i = 0; i < nh; ++i) {
+        const strum_hit *h = &hs[i];
+        double dec = decay_of(h);
+        for (int k = 0; k < h->m && k < STRUM_CHORD_NOTES; ++k) {
+            double at = h->at[k];
+            int row = h->row[k];
+            if (row >= 6) continue;
+            if (at >= h->cancel) {                      /* не сыграна: отменена раньше своего note-on */
+                if (h == cur && now >= h->cancel && h->slot == cur_slot(g)) { lv->cut_step = h->step; lv->cut_rows |= 1u << row; }
+                continue;
+            }
+            if (now < at) continue;
+            double el = now - at;
+            /* струна, загоревшаяся после прошлого кадра, — первый кадр во всю яркость (затухание короче тика) */
+            if (g->prev_now >= 0 && at > g->prev_now && el < 0.1 * h->sr) el = 0;
+            if (el < dec) { float f = (float)(1.0 - el / dec); if (f > lv->flash[row]) lv->flash[row] = f; }
+        }
+    }
+    if (cur) {
+        lv->n = cur->n > STRUM_CHORD_NOTES ? STRUM_CHORD_NOTES : cur->n;
+        memcpy(lv->key, cur->key, sizeof lv->key);
+        lv->cursor = now < cur->start + cur->len;
+        lv->slot = cur->slot;
+        lv->step = cur->step;
+        lv->frac = cur->len > 0 ? (now - cur->start) / cur->len : 0;
+        lv->calm = held || lv->cursor || now < cur->end;
+    }
+    g->prev_now = now;
+}
+
+static bool live_moving(const livestate *lv)
+{
+    if (lv->cursor || lv->calm) return true;
+    for (int i = 0; i < 6; ++i) if (lv->flash[i] > 0) return true;
+    return false;
+}
+
+static uint32_t mix(uint32_t a, uint32_t b, float f)
+{
+    uint32_t c = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        int x = (int)(a >> sh & 255), y = (int)(b >> sh & 255);
+        c |= (uint32_t)lround(x + (y - x) * f) << sh;
+    }
+    return c;
+}
+
+/* Имя ноты как в макете (nname): «C-3», «F#1»; октава −1 — «-», −2 — «=». */
+static void note_name(int key, char buf[4])
+{
+    static const char nn[12][3] = { "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-" };
+    int o = key / 12 - 2;
+    buf[0] = nn[key % 12][0]; buf[1] = nn[key % 12][1];
+    buf[2] = (char)(o >= 0 ? '0' + o : o == -1 ? '-' : '=');
+    buf[3] = 0;
+}
+
 /* ---------- рисование ---------- */
 
 static uint32_t *g_px;   /* буфер текущего кадра (рисует только главный поток) */
@@ -451,15 +549,26 @@ static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt,
     text("+", 472, 41, len >= STRUM_STEPS ? C_DIM : hov(g, E_LEN, 1) ? C_TEXT : C_LABEL, 1);
 }
 
-static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel)
+static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel, const livestate *lv)
 {
     fill(LX, LY, LW, LH, C_LANE);
     fill(LX + (int)lround(sel * lg->sw), LY, (int)lround(lg->sw), LH, C_SELBG);
     for (int j = 1; j < len; ++j) fill(LX + (int)lround(j * lg->sw), LY, 1, LH, C_LINE);
     for (int i = 0; i < 6; ++i) {
-        int y = row_y(i), t = k_thick[i];
-        fill(LX, y - t / 2, LW, t, C_STR);
-        text("---", 6, y - 7, C_DIM, 2);     /* имена нот — этап 11 */
+        /* пока ударов не было — образец из 6 струн; потом ряды без нот аккорда — #4A443D */
+        bool has = lv->n > 0 && i < lv->n;
+        float f = lv->flash[i];
+        int y = row_y(i), t = k_thick[i] + (f > 0.5f);
+        uint32_t base = lv->n > 0 && !has ? C_RIM : C_STR;
+        fill(LX, y - t / 2, LW, t, f > 0 ? mix(base, C_LIT, f) : base);
+        if (has) {
+            char nm[4];
+            note_name(lv->key[i], nm);
+            uint32_t c = lv->calm ? C_CALM : C_LAST;
+            text(nm, 6, y - 7, f > 0 ? mix(c, C_LIT, f) : c, 2);
+        } else {
+            text("---", 6, y - 7, C_DIM, 2);
+        }
     }
     int hw = (int)lround(P(g, STRUM_I_HUM_T) * lg->bpms * lg->u);
     for (int j = 0; j < len; ++j) {
@@ -467,11 +576,13 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
         int str[6]; double off[6], nl; float vel[6];
         int m = lane_stroke(g, lg, sp, j, str, off, vel, &nl);
         const uint32_t *dc = k_dir[sp->type];
-        uint32_t c = j == sel ? dc[HI] : dc[MID];
         for (int k = 0; k < m; ++k) {
             int px = lg->xs[j] + 2 + (int)lround(off[k] * lg->u), y = row_y(str[k]);
-            if (sp->type == STRUM_STEP_X) { if (vel[k] > 0) cross(px + 1, y, 3, c); else rim(px, y - 1, 3, 3, C_RIM); continue; }
+            bool cut = j == lv->cut_step && (lv->cut_rows >> str[k] & 1);
+            uint32_t c = lv->flash[str[k]] > 0.5f ? C_LIT : j == sel ? dc[HI] : dc[MID];
+            if (sp->type == STRUM_STEP_X) { if (vel[k] > 0) cross(px + 1, y, 3, cut ? dc[DK] : c); else rim(px, y - 1, 3, 3, C_RIM); continue; }
             if (vel[k] <= 0) { rim(px, y - 1, 3, 3, C_RIM); continue; }
+            if (cut) continue;                                         /* отменённой ноте линии Gate нет */
             int gx1 = px + (int)lround(nl * lg->u);
             if (gx1 > LX + LW) gx1 = LX + LW;
             fill(px + 3, y + 3, gx1 - px - 3, 1, dc[DK]);              /* длина ноты (Gate) */
@@ -481,8 +592,18 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
             int px = lg->xs[j] + 2 + (int)lround(off[k] * lg->u), y = row_y(str[k]);
             int h = 2 + (int)lround(vel[k] / 127.0 * 13), top = y + 1 - h;   /* столбик на струне (вопрос (в)) */
             if (hw >= 1) fill(px + 1 - hw, top, 2 * hw + 1, h, dc[DK]);       /* разброс HUM T — ширина */
-            fill(px, top, 3, h, c);
+            uint32_t c = lv->flash[str[k]] > 0.5f ? C_LIT : j == sel ? dc[HI] : dc[MID];
+            if (j == lv->cut_step && (lv->cut_rows >> str[k] & 1)) rim(px, top, 3, h, dc[MID]);   /* отменена */
+            else fill(px, top, 3, h, c);
         }
+    }
+    if (lv->cursor && lv->slot == cur_slot(g)) {        /* курсор игры: внутри играющего шага, со swing */
+        int j = lv->step % len;
+        int x0 = lg->xs[j], x1 = j + 1 < len ? lg->xs[j + 1] : LX + LW;
+        double fr = lv->frac < 0 ? 0 : lv->frac > 1 ? 1 : lv->frac;
+        int x = x0 + (int)lround(fr * (x1 - x0));
+        if (x > LX + LW - 1) x = LX + LW - 1;
+        fill(x, 25, 1, LY + LH - 25, C_HEAD);
     }
 }
 
@@ -591,10 +712,13 @@ void strum_gui_render(strum_gui *g, uint32_t *px)
     int len = pat_len(pt), sel = cur_sel(g);
     lanegeo lg;
     lane_geo(g, &lg, len);
+    livestate lv;
+    live_state(g, &lv);
+    g->live_busy = live_moving(&lv);
     fill(0, 0, W, H, C_BG);
     draw_header(g);
     draw_steps(g, &lg, pt, len, sel);
-    draw_lane(g, &lg, pt, len, sel);
+    draw_lane(g, &lg, pt, len, sel, &lv);
     draw_tabs(g);
     draw_body(g);
     draw_footer(g);
@@ -1076,6 +1200,14 @@ static void tick(strum_gui *g)
     }
     if (g->msg[0] && GetTickCount() - g->msg_t > 2500) { g->msg[0] = 0; ch = true; }
     drag_valid(g);
+    if (g->m.hits) {                                    /* новый удар или отмена — кадр; идёт игра — каждый тик */
+        strum_hit hs[STRUM_HITRING];
+        int nh = g->m.hits(g->m.ctx, hs);
+        double sig = g->m.held && g->m.held(g->m.ctx) ? 0.5 : 0;
+        for (int i = 0; i < nh; ++i) sig += hs[i].id * (isinf(hs[i].cancel) ? 1.0 : 3.0);
+        if (sig != g->snap_live) { g->snap_live = sig; ch = true; }
+        if (g->live_busy) ch = true;
+    }
     if (ch) redraw(g);
 }
 
@@ -1205,6 +1337,7 @@ strum_gui *strum_gui_create(const strum_gui_model *m)
     rescale(g);
     g->dirty = true;
     g->snap_load = *m->load_version;
+    g->prev_now = -1;
     if (g_class_users++ == 0) {
         WNDCLASSA wc;
         memset(&wc, 0, sizeof wc);
@@ -1247,6 +1380,6 @@ void strum_gui_show(strum_gui *g, bool on)
     g->visible = on;
     if (!g->wnd) return;
     ShowWindow(g->wnd, on ? SW_SHOWNA : SW_HIDE);
-    if (on) { SetTimer(g->wnd, 1, 33, NULL); redraw(g); }
+    if (on) { g->prev_now = -1; SetTimer(g->wnd, 1, 33, NULL); redraw(g); }
     else { drag_end(g); KillTimer(g->wnd, 1); }
 }

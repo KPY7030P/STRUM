@@ -136,12 +136,14 @@ static const clap_plugin_factory_t *g_f;
 static const clap_plugin_descriptor_t *g_d;
 
 typedef struct { bool (*key)(const clap_plugin_t *pl, int ch, int code); } key_ext;
+typedef struct { void (*set)(const clap_plugin_t *pl, double sample); } now_ext;
 typedef struct {
     const clap_plugin_t *p;
     const clap_plugin_gui_t *gui;
     const clap_plugin_params_t *params;
     const clap_plugin_state_t *state;
     const key_ext *key;
+    const now_ext *now;             /* «strum.test-now»: «сейчас» окна в сэмплах ядра */
     HWND parent, wnd;
     int s;
 } inst;
@@ -164,6 +166,8 @@ static inst open_inst(bool activate)
     x.params = x.p->get_extension(x.p, CLAP_EXT_PARAMS);
     x.state = x.p->get_extension(x.p, CLAP_EXT_STATE);
     x.key = x.p->get_extension(x.p, "strum.gui-key");
+    x.now = x.p->get_extension(x.p, "strum.test-now");
+    if (x.now) x.now->set(x.p, 0);      /* подсветка игры стоит в начале: кадры этапов 8-10 от часов не зависят */
     return x;
 }
 
@@ -874,6 +878,104 @@ static void t_bankfile(inst *x)
     click(x, 164 + 8, 12, 0);
 }
 
+/* Этап 11: подсветка игры. Аккорд через process, затем «сейчас» окна ставится в сэмпл каждой выходной note-on:
+ * в сэмпл раньше струна её ноты не горит, в сэмпл note-on — горит во всю яркость. Так порядок подсветки сверяется с
+ * выходом. Плюс курсор игры, имена нот, отмена Release Stops, аккорд из 5 нот. */
+#define LIVE_LX 202       /* точка струны в шаге 1 правее столбиков: курсор её не задевает в моменты струн */
+static int lane_row_y(int i) { return 52 + 18 * i; }
+typedef struct { long long t; int key; } liveon;
+static liveon g_ons[256]; static int g_nons;
+static long long g_core;             /* сэмплов, отданных этому экземпляру: счётчик ядра */
+static void live_block(inst *x, uint32_t frames)
+{
+    LONG n0 = g_nout;
+    process(x->p, frames);
+    for (LONG i = n0; i < g_nout && g_nons < 256; ++i)
+        if (g_out[i].type == CLAP_EVENT_NOTE_ON) { g_ons[g_nons].t = g_core + g_out[i].time; g_ons[g_nons].key = g_out[i].key; g_nons++; }
+    g_core += frames;
+}
+static void live_until(inst *x, long long end) { while (g_core < end) live_block(x, 256); }
+static void at_now(inst *x, double t) { x->now->set(x->p, t); grab(x); }
+static bool area_has(inst *x, int x0, int y0, int w, int h, uint32_t c)
+{
+    for (int yy = y0; yy < y0 + h; ++yy) for (int xx = x0; xx < x0 + w; ++xx) if (pix(x, xx, yy) == c) return true;
+    return false;
+}
+static void t_live(void)
+{
+    printf("15. подсветка игры\n");
+    inst y = open_inst(true);
+    CHECK(open_window(&y, 1) && y.now, "окно и strum.test-now");
+    if (!y.now) { close_inst(&y); return; }
+    static const int C6[6] = { 40, 45, 50, 55, 59, 64 }, C5[5] = { 48, 52, 55, 60, 64 };
+    g_tempo = 120; g_nons = 0; g_core = 0; reset_out();
+    live_block(&y, 64);
+    for (int i = 0; i < 6; ++i) push_note(true, 0, C6[i]);
+    long long rel = 64 + 24000 + 480;                 /* третий удар (вниз) + 10 мс: Release Stops отменяет хвост */
+    live_until(&y, rel / 256 * 256);
+    for (int i = 0; i < 6; ++i) push_note(false, (uint32_t)(rel % 256), C6[i]);
+    live_until(&y, 64 + 48000);
+    CHECK(g_nons > 12, "вышли note-on: %d", g_nons);
+    /* удары 1 (вниз) и 2 (вверх): порядок струн выхода и подсветки */
+    int bad = 0, order_ok = 1;
+    for (int i = 0; i < 12 && i < g_nons; ++i) {
+        int row = 0; while (row < 6 && C6[row] != g_ons[i].key) ++row;
+        order_ok &= row == (i < 6 ? i : 11 - i);
+        int ry = lane_row_y(row);
+        /* сэмпл записи считается при планировании удара, note-on выходит в своём блоке: ±1 сэмпл (core_test) */
+        at_now(&y, (double)g_ons[i].t - 2);
+        if (pix(&y, LIVE_LX, ry) != 0x6B5F50) { if (bad < 4) printf("    нота %d (ряд %d) горит до note-on: %06x\n", g_ons[i].key, row, pix(&y, LIVE_LX, ry)); bad++; }
+        at_now(&y, (double)g_ons[i].t + 1);
+        if (pix(&y, LIVE_LX, ry) != 0xF2E6D0) { if (bad < 4) printf("    нота %d (ряд %d) не горит в сэмпл note-on: %06x\n", g_ons[i].key, row, pix(&y, LIVE_LX, ry)); bad++; }
+        if (i == 3) save_bmp("window-play-down");
+        if (i == 9) save_bmp("window-play-up");
+    }
+    CHECK(order_ok, "выход: вниз — струны снизу вверх, вверх — сверху вниз");
+    CHECK(bad == 0, "подсветка в сэмпл своей note-on (±1): %d ошибок из 24", bad);
+    /* затухание: 1/4 на 120 — полупериод 250 мс, 60·(250/187.5)^2.5 = 123 мс; через 60 мс — середина, через 130 — погасла */
+    double t0 = (double)g_ons[0].t, dec = 0.001 * 60 * pow(250 / 187.5, 2.5) * 48000;
+    at_now(&y, t0 + 1); at_now(&y, t0 + dec / 2);
+    uint32_t mid = pix(&y, LIVE_LX, lane_row_y(0));
+    CHECK(mid != 0x6B5F50 && mid != 0xF2E6D0, "через ползатухания струна наполовину: %06x", mid);
+    at_now(&y, t0 + dec + 2);
+    CHECK(pix(&y, LIVE_LX, lane_row_y(0)) == 0x6B5F50, "после затухания струна погасла: %06x", pix(&y, LIVE_LX, lane_row_y(0)));
+    /* курсор: второй удар (шаг 2 слота DU), 11000 из 12000 сэмплов шага — x = 254 + 185; имена держимого аккорда */
+    at_now(&y, 64 + 12000 + 11000);
+    CHECK(pix(&y, 439, 150) == 0x8A8178 && pix(&y, 438, 150) != 0x8A8178, "курсор игры в шаге 2: %06x", pix(&y, 439, 150));
+    CHECK(area_has(&y, 6, lane_row_y(0) - 7, 36, 14, 0xA89C8E) && area_has(&y, 6, lane_row_y(5) - 7, 36, 14, 0xA89C8E),
+          "имена держимого аккорда #A89C8E");
+    save_bmp("window-play-cursor");
+    /* отпускание посреди третьего удара: несыгранные струны — контуром, ряды не горят */
+    at_now(&y, (double)rel + 400);
+    int lit = 0;
+    for (int r = 0; r < 6; ++r) lit += pix(&y, LIVE_LX, lane_row_y(r)) != 0x6B5F50;
+    int played3 = 0;
+    for (int i = 12; i < g_nons; ++i) played3 += g_ons[i].t < rel;
+    CHECK(played3 >= 1 && played3 < 6 && g_nons == 12 + played3, "третий удар оборван: сыграно %d", played3);
+    CHECK(lit == played3, "горят только сыгранные струны: %d из %d", lit, played3);
+    CHECK(area_has(&y, 52, 42, 202, 110, 0xB07830), "контур несыгранных (средний цвет удара вниз)");
+    save_bmp("window-play-cut");
+    /* всё отзвучало: последний аккорд #7A7168, курсора нет */
+    at_now(&y, 64 + 48000);
+    CHECK(area_has(&y, 6, lane_row_y(0) - 7, 36, 14, 0x7A7168) && !area_has(&y, 6, lane_row_y(0) - 7, 36, 14, 0xA89C8E),
+          "после отпускания — последний аккорд #7A7168");
+    CHECK(!area_has(&y, 52, 150, 404, 1, 0x8A8178), "курсора нет");
+    save_bmp("window-play-last");
+    /* аккорд из 5 нот: шестая струна без ноты #4A443D, имя «---» */
+    for (int i = 0; i < 5; ++i) push_note(true, 0, C5[i]);
+    long long t5 = g_core;
+    live_until(&y, t5 + 24000);
+    at_now(&y, (double)t5 + 9000);              /* первый удар погас, второй ещё не начался */
+    CHECK(pix(&y, LIVE_LX, lane_row_y(5)) == 0x4A443D && pix(&y, LIVE_LX, lane_row_y(4)) == 0x6B5F50, "5 нот: ряд 6 без ноты: %06x %06x",
+          pix(&y, LIVE_LX, lane_row_y(5)), pix(&y, LIVE_LX, lane_row_y(4)));
+    CHECK(area_has(&y, 6, lane_row_y(5) - 7, 36, 14, 0x5C554D), "5 нот: имя ряда 6 — «---»");
+    save_bmp("window-play-5notes");
+    for (int i = 0; i < 5; ++i) push_note(false, 0, C5[i]);
+    live_block(&y, 256);
+    g_tempo = 120;
+    close_inst(&y);
+}
+
 int main(int argc, char **argv)
 {
     const char *path = argc > 1 ? argv[1] : "build\\out\\STRUM.clap";
@@ -903,6 +1005,7 @@ int main(int argc, char **argv)
     t_life();
     t_threads();
     t_inactive();
+    t_live();
 
     e->deinit();
     printf("\ngui_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
