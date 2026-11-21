@@ -20,6 +20,7 @@
 #define MAX_OUT   4096
 #define MAX_THRU   512
 #define STATE_CAP 65536
+_Static_assert(STATE_CAP >= STRUM_STATE_MAX_BYTES, "state_buf мал для состояния");
 
 typedef struct {
     clap_plugin_t              plugin;
@@ -29,6 +30,8 @@ typedef struct {
     bool                       dirty_test;         /* опыт mark_dirty (этап 3): за флаг-файлом в %TEMP% */
     atomic_bool                dirty_req;
     _Atomic double             pv[STRUM_NPARAMS];  /* значения параметров: пишут главный поток и аудио */
+    strum_bank                 bank;               /* рисунки: правда главного потока (save, load) */
+    strum_bank3                bank3;              /* банк между потоками: главный пишет, аудио читает */
     strum                      core;               /* дальше — только аудиопоток */
     strum_clock                clock;
     bool                       was_playing;
@@ -221,6 +224,7 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
     p->was_playing = playing;
 
     for (int i = 0; i < STRUM_NPARAMS; ++i) p->core.params.v[i] = pv_get(p, i);
+    p->core.bank = strum_bank3_acquire(&p->bank3);                   /* новый банк — с начала блока */
 
     /* входные события */
     int nin = 0, nthru = 0, nend = 0;
@@ -355,10 +359,9 @@ static bool st_save(const clap_plugin_t *pl, const clap_ostream_t *os)
     plug *p = pl->plugin_data;
     strum_params v;
     for (int i = 0; i < STRUM_NPARAMS; ++i) v.v[i] = pv_get(p, i);
-    uint8_t buf[STRUM_STATE_MAX_BYTES];
-    size_t len = strum_state_save(&v, buf, sizeof buf), at = 0;
+    size_t len = strum_state_save(&v, &p->bank, p->state_buf, sizeof p->state_buf), at = 0;
     while (at < len) {
-        int64_t w = os->write(os, buf + at, len - at);
+        int64_t w = os->write(os, p->state_buf + at, len - at);
         if (w <= 0) return false;
         at += (size_t)w;
     }
@@ -378,8 +381,9 @@ static bool st_load(const clap_plugin_t *pl, const clap_istream_t *is)
     }
     if (len == 0) return true;                 /* пустое состояние: остаются текущие значения */
     strum_params v;
-    if (!strum_state_load(&v, p->state_buf, len)) return false;
+    if (!strum_state_load(&v, &p->bank, p->state_buf, len)) return false;
     for (int i = 0; i < STRUM_NPARAMS; ++i) pv_set(p, i, v.v[i]);
+    strum_bank3_publish(&p->bank3, &p->bank);
     if (p->host_params) p->host_params->rescan(p->host, CLAP_PARAM_RESCAN_VALUES);
     return true;
 }
@@ -444,6 +448,9 @@ static const clap_plugin_t *s_create(const clap_host_t *host)
     if (!p) return NULL;
     p->host = host;
     strum_init(&p->core);
+    p->bank = strum_factory_bank;
+    strum_bank3_init(&p->bank3, &p->bank);
+    p->core.bank = strum_bank3_acquire(&p->bank3);
     for (int i = 0; i < STRUM_NPARAMS; ++i) pv_set(p, i, p->core.params.v[i]);
     clock_reset(&p->clock, 48000);
     p->plugin.desc             = &k_desc;

@@ -1,4 +1,4 @@
-/* core_test: ядро STRUM без CLAP. Сценарии 1-16 из docs/ARCHITECTURE.md («Как тестировать»).
+/* core_test: ядро STRUM без CLAP. Сценарии 1-22 из docs/ARCHITECTURE.md («Как тестировать»).
  * Ожидаемые моменты считаются своей копией формул (не через curve.c). Выход: 0 — всё прошло. */
 #include "../../src/strum.h"
 #include "../../src/clock.h"
@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <stdatomic.h>
 
 #define SR 48000.0
 static int g_fail, g_checks;
@@ -24,6 +26,7 @@ typedef struct {
     double total_beats;
     const int *blocks; int nblocks;   /* размеры блоков по кругу */
     double params[STRUM_NPARAMS]; bool set[STRUM_NPARAMS];
+    const strum_bank *bank;           /* NULL — заводской */
 } scen;
 
 static rec g_rec[8192]; static int g_nrec;
@@ -44,6 +47,7 @@ static int run(const scen *sc)
 {
     static strum st; strum_init(&st);
     for (int i = 0; i < STRUM_NPARAMS; ++i) if (sc->set[i]) st.params.v[i] = sc->params[i];
+    if (sc->bank) st.bank = sc->bank;
     strum_clock ck; clock_reset(&ck, SR);
     long long total = beat_to_sample(sc->tempo, sc->total_beats), at = 0;
     static strum_in in[256]; static strum_out out[4096];
@@ -175,6 +179,20 @@ static int chord_evs(ev *e, int n, const int *keys, int nk, double on, double of
     return n;
 }
 
+/* Банки равны по полям (у strum_pattern есть выравнивание: memcmp не годится). */
+static bool bank_eq(const strum_bank *a, const strum_bank *b)
+{
+    for (int s = 0; s < STRUM_SLOTS; ++s) {
+        if (a->slot[s].len != b->slot[s].len) return false;
+        for (int k = 0; k < STRUM_STEPS; ++k) {
+            const strum_step *x = &a->slot[s].step[k], *y = &b->slot[s].step[k];
+            if (x->type != y->type || x->str != y->str || x->st.time_ms != y->st.time_ms || x->st.shape != y->st.shape ||
+                x->st.start != y->st.start || x->st.end != y->st.end) return false;
+        }
+    }
+    return true;
+}
+
 /* ---------- сценарии ---------- */
 
 static void test1(double window)
@@ -274,15 +292,16 @@ static void test5(void)
 {
     printf("сц.5 параметры и сохранение\n");
     strum_params p; strum_params_defaults(&p);
-    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13 };
-    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0 };
+    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14 };
+    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0 };
     for (int i = 0; i < STRUM_NPARAMS; ++i) {
         CHECK(p.v[i] == def[i], "дефолт id %u = %g, ждали %g", ids[i], p.v[i], def[i]);
         CHECK(strum_param_def_at(i)->id == ids[i], "id по индексу %d: %u, ждали %u", i, strum_param_def_at(i)->id, ids[i]);
         CHECK(strum_param_index(ids[i]) == i, "индекс id %u", ids[i]);
     }
     for (uint32_t id = 2; id <= 9; ++id) CHECK(strum_param_index(id) == -1, "id %u этапа 1 остался", id);
-    CHECK(strum_param_index(14) == -1 && strum_param_index(0) == -1, "неизвестный id");
+    CHECK(strum_param_index(15) == -1 && strum_param_index(0) == -1, "неизвестный id");
+    CHECK(strum_param_clamp(STRUM_I_SLOT, 9) == 7 && strum_param_clamp(STRUM_I_SLOT, 2.4) == 2, "обрезка Slot");
     CHECK(strum_param_def_at(STRUM_NPARAMS) == NULL, "таблица длиннее %d", STRUM_NPARAMS);
     CHECK(strum_param_clamp(STRUM_I_DIVISION, 7) == 6 && strum_param_clamp(STRUM_I_DIVISION, 1.6) == 2, "обрезка Division");
     CHECK(strum_param_clamp(STRUM_I_GATE, 0) == 0.05 && strum_param_clamp(STRUM_I_GATE, 9) == 4, "обрезка Gate");
@@ -301,15 +320,20 @@ static void test5(void)
     CHECK(strum_param_from_text(STRUM_I_CHORD_CHANGE, "Continue", &v) && v == 1, "из текста Continue");
     CHECK(strum_param_from_text(STRUM_I_CHORD_CHANGE, "Restart", &v) && v == 0, "из текста Restart");
     CHECK(!strum_param_from_text(STRUM_I_CHORD_CHANGE, "x", &v), "из текста x — нет");
+    strum_param_to_text(STRUM_I_SLOT, 5, buf, sizeof buf); CHECK(!strcmp(buf, "6"), "текст Slot 5: %s", buf);
+    CHECK(strum_param_from_text(STRUM_I_SLOT, "8", &v) && v == 7, "из текста Slot 8");
+    CHECK(!strum_param_from_text(STRUM_I_SLOT, "9", &v) && !strum_param_from_text(STRUM_I_SLOT, "12", &v), "из текста Slot 9, 12 — нет");
 
     /* круг сохранения с крайними значениями */
     p.v[STRUM_I_DIVISION] = 6; p.v[STRUM_I_RELEASE_STOPS] = 0; p.v[STRUM_I_GATE] = 0.05;
-    p.v[STRUM_I_CHORD_WINDOW] = 50; p.v[STRUM_I_CHORD_CHANGE] = 1;
-    uint8_t b[512]; size_t len = strum_state_save(&p, b, sizeof b);
+    p.v[STRUM_I_CHORD_WINDOW] = 50; p.v[STRUM_I_CHORD_CHANGE] = 1; p.v[STRUM_I_SLOT] = 5;
+    static strum_bank bk, bk2;
+    bk = strum_factory_bank;
+    static uint8_t b[STRUM_STATE_MAX_BYTES]; size_t len = strum_state_save(&p, &bk, b, sizeof b);
     strum_params q; strum_params_defaults(&q);
-    CHECK(len > 0 && strum_state_load(&q, b, len) && !memcmp(&p, &q, sizeof p), "круг сохранения");
+    CHECK(len > 0 && strum_state_load(&q, &bk2, b, len) && !memcmp(&p, &q, sizeof p), "круг сохранения");
     /* неизвестный id и лишний блок */
-    uint8_t c[600]; memcpy(c, b, len);
+    static uint8_t c[STRUM_STATE_MAX_BYTES + 100]; memcpy(c, b, len);
     size_t at = len;
     uint32_t extra[] = { 99, 4, 0xdeadbeef };              /* блок 99 длины 4 */
     memcpy(c + at, extra, 12); at += 12;
@@ -318,16 +342,16 @@ static void test5(void)
     uint32_t id50 = 50; double v50 = 3; memcpy(c + at, &id50, 4); memcpy(c + at + 4, &v50, 8); at += 12;
     uint32_t id12 = 12; double v12 = 500; memcpy(c + at, &id12, 4); memcpy(c + at + 4, &v12, 8); at += 12;
     strum_params r; strum_params_defaults(&r);
-    CHECK(strum_state_load(&r, c, at), "чтение с лишним блоком");
+    CHECK(strum_state_load(&r, &bk2, c, at), "чтение с лишним блоком");
     CHECK(r.v[STRUM_I_GATE] == 4, "значение вне диапазона обрезано: %g", r.v[STRUM_I_GATE]);
     CHECK(r.v[STRUM_I_DIVISION] == 6, "второй PARAMS без id 1 не трогает его: %g", r.v[STRUM_I_DIVISION]);
     /* повреждённый: длина блока больше остатка */
-    strum_params z = p; uint8_t d[512]; memcpy(d, b, len); d[12] = 0xff;
-    CHECK(!strum_state_load(&z, d, len) && !memcmp(&z, &p, sizeof p), "повреждённый отвергнут");
-    CHECK(!strum_state_load(&z, (const uint8_t *)"XXXX", 4), "чужой файл отвергнут");
+    strum_params z = p; static uint8_t d[STRUM_STATE_MAX_BYTES]; memcpy(d, b, len); d[12] = 0xff;
+    CHECK(!strum_state_load(&z, &bk2, d, len) && !memcmp(&z, &p, sizeof p), "повреждённый отвергнут");
+    CHECK(!strum_state_load(&z, &bk2, (const uint8_t *)"XXXX", 4), "чужой файл отвергнут");
     /* пустой PARAMS: все дефолты */
     uint8_t e[20] = { 'S','T','R','M', 1,0,0,0, 1,0,0,0, 4,0,0,0, 0,0,0,0 };
-    CHECK(strum_state_load(&z, e, 20) && z.v[STRUM_I_DIVISION] == 2 && z.v[STRUM_I_RELEASE_STOPS] == 1, "пустой PARAMS — дефолты");
+    CHECK(strum_state_load(&z, &bk2, e, 20) && z.v[STRUM_I_DIVISION] == 2 && z.v[STRUM_I_RELEASE_STOPS] == 1, "пустой PARAMS — дефолты");
 
     /* состояние этапа 1: версия 1, PARAMS с id 1-12 по порядку; id 2-9 пропускаются, 13 — дефолт */
     static const double old[12] = { 5, -100, 50, 127, 0, 64, 1, 30, -30, 0, 20, 3 };
@@ -336,11 +360,14 @@ static void test5(void)
     uint32_t h1[4] = { 1, 1, 4 + 12 * 12, 12 }; memcpy(o + 4, h1, 16);
     for (int i = 0; i < 12; ++i) { uint32_t id = (uint32_t)(i + 1); memcpy(o + 20 + i * 12, &id, 4); memcpy(o + 24 + i * 12, &old[i], 8); }
     strum_params y; strum_params_defaults(&y); y.v[STRUM_I_CHORD_CHANGE] = 1;
-    CHECK(strum_state_load(&y, o, sizeof o), "состояние этапа 1 читается");
+    bk2.slot[0].len = 5;
+    CHECK(strum_state_load(&y, &bk2, o, sizeof o), "состояние этапа 1 читается");
+    CHECK(bank_eq(&bk2, &strum_factory_bank), "состояние без BANK — заводской банк");
     CHECK(y.v[STRUM_I_DIVISION] == 5 && y.v[STRUM_I_RELEASE_STOPS] == 0 && y.v[STRUM_I_CHORD_WINDOW] == 20 &&
-          y.v[STRUM_I_GATE] == 3 && y.v[STRUM_I_CHORD_CHANGE] == 0,
-          "состояние этапа 1: %g %g %g %g %g", y.v[0], y.v[1], y.v[2], y.v[3], y.v[4]);
-    CHECK(strum_state_save(&y, b, sizeof b) == 20 + STRUM_NPARAMS * 12, "сохранение: %d пар", STRUM_NPARAMS);
+          y.v[STRUM_I_GATE] == 3 && y.v[STRUM_I_CHORD_CHANGE] == 0 && y.v[STRUM_I_SLOT] == 0,
+          "состояние этапа 1: %g %g %g %g %g %g", y.v[0], y.v[1], y.v[2], y.v[3], y.v[4], y.v[5]);
+    CHECK(strum_state_save(&y, &bk, b, sizeof b) == STRUM_STATE_MAX_BYTES, "сохранение: %d пар и банк", STRUM_NPARAMS);
+    CHECK(strum_state_save(&y, &bk, b, STRUM_STATE_MAX_BYTES - 1) == 0, "мало места — 0");
 }
 
 static void test6(void)
@@ -782,6 +809,244 @@ static void test16(int mode)
     }
 }
 
+/* ---------- этап 4: рисунки и слоты ---------- */
+/* Своя копия заводского банка (макет v4; слоты 4, 7, 8 — DECISIONS «Этап 4: исполнение»):
+ * тип шага D / U / X / -, струны A — все, L — нижние 3, H — верхние 3. */
+static const char *const PAT[8] = { "DU", "D-DU-UDU", "DUXUDUXU", "-U-U-U-U", "DDUDDUDU", "D-DUXUDUD-DUXUDU", "DU", "D-DU-U" };
+static const char *const PSTR[8] = { 0, 0, 0, "AHAHAHAH", 0, 0, "LH", 0 };
+static const int C6[] = { 40, 45, 50, 55, 59, 64 };
+
+static char pstr(int slot, int j) { return PSTR[slot] ? PSTR[slot][j] : 'A'; }
+
+/* Ожидаемый шаг: тип D / U / X / -, струны A / L / H; keys — аккорд по высоте. Возвращает число note-on. */
+static int expect_step(const char *what, double tempo, const int *keys, int n, char type, char str, double start, double lim)
+{
+    if (type == '-') return 0;
+    int lo = 0, hi = n;
+    if (str == 'L' && n > 3) hi = 3;
+    if (str == 'H' && n > 3) lo = n - 3;
+    int m = hi - lo;
+    double spb = SR * 60.0 / tempo, shift = floor(g_g0 * spb + 0.5) / spb - g_g0;
+    for (int k = 0; k < m; ++k) {
+        int key = type == 'U' ? keys[hi - 1 - k] : keys[lo + k];
+        double o; int v;
+        if (type == 'X') {
+            o = k * 1.5 / 1000.0 * tempo / 60.0; if (o > 0.95 * lim) o = 0.95 * lim; v = 70;
+        } else {
+            int dir = type == 'U'; o = my_off(dir, m, k, tempo, lim); v = my_vel(dir, m, k);
+        }
+        long long t = (long long)ceil((start + shift + o) * spb);
+        int i = find_on(key, t, 1);
+        CHECK(i >= 0, "%s: шаг %c в %.4f: нет note-on %d около %lld", what, type, start, key, t);
+        if (i < 0) continue;
+        int got = (int)floor(g_rec[i].vel * 127 + 0.5);
+        CHECK(got == v, "%s: шаг %c в %.4f, key %d: велосити %d, ждали %d", what, type, start, key, got, v);
+        if (type == 'X') {
+            long long d = dur_of(key, g_rec[i].t);
+            CHECK(llabs(d - (long long)(0.035 * SR)) <= 1, "%s: глушение %d длиной %lld, ждали %lld", what, key, d, (long long)(0.035 * SR));
+        }
+    }
+    return m;
+}
+
+/* Каждый заводской слот: аккорд из 6 нот на 8 долей, 1/4, 120 BPM — 16 шагов по 0.5 доли */
+static void test17(void)
+{
+    for (int sl = 0; sl < 8; ++sl) {
+        char what[64]; snprintf(what, sizeof what, "сц.17 слот %d %s", sl + 1, PAT[sl]);
+        printf("%s\n", what);
+        ev e[16]; int n = chord_evs(e, 0, C6, 6, 0, 8, 0);
+        scen s; scen_init(&s, 120, e, n, 10);
+        scen_param(&s, STRUM_P_DIVISION, 2); scen_param(&s, STRUM_P_SLOT, sl);
+        run(&s);
+        g_g0 = 0;
+        int len = (int)strlen(PAT[sl]), want = 0;
+        for (int j = 0; j < 16; ++j)
+            want += expect_step(what, 120, C6, 6, PAT[sl][j % len], pstr(sl, j % len), j * 0.5, 0.5);
+        CHECK(count_on(0, 10, 120) == want, "%s: note-on %d, ждали %d", what, count_on(0, 10, 120), want);
+        check_pairs(what);
+    }
+}
+
+/* Смена Slot посреди цикла: посреди удара (1.25), в сэмпле старта удара (3.0), на рисунок длины 6 (5.0).
+ * Счётчик шагов идёт дальше, шаг = счётчик % длина нового слота. */
+static void test18(void)
+{
+    printf("сц.18 смена Slot посреди цикла\n");
+    ev e[20]; int n = chord_evs(e, 0, C6, 6, 0, 8, 0);
+    e[n++] = (ev){ 1.25, EV_PARAM, 0, 1, STRUM_P_SLOT, 0 };
+    e[n++] = (ev){ 3.0,  EV_PARAM, 0, 2, STRUM_P_SLOT, 0 };
+    e[n++] = (ev){ 5.0,  EV_PARAM, 0, 7, STRUM_P_SLOT, 0 };
+    scen s; scen_init(&s, 120, e, n, 10); scen_param(&s, STRUM_P_DIVISION, 2);
+    run(&s);
+    g_g0 = 0;
+    int want = 0;
+    for (int j = 0; j < 16; ++j) {
+        double b = j * 0.5;
+        int sl = b < 1.25 ? 0 : b < 3.0 ? 1 : b < 5.0 ? 2 : 7, len = (int)strlen(PAT[sl]);
+        want += expect_step("сц.18", 120, C6, 6, PAT[sl][j % len], pstr(sl, j % len), b, 0.5);
+    }
+    CHECK(count_on(0, 10, 120) == want, "сц.18: note-on %d, ждали %d", count_on(0, 10, 120), want);
+    check_pairs("сц.18");
+}
+
+/* Смена «конец в начало» в рисунке D-DU-UDU: Restart — новый аккорд с шага 0; Continue — счётчик дальше */
+static void test19(int mode)
+{
+    static const int A[] = { 48, 52, 55 }, B[] = { 53, 57, 60 };
+    char what[64]; snprintf(what, sizeof what, "сц.19 слот 2, конец в начало, %s", mode ? "Continue" : "Restart");
+    printf("%s\n", what);
+    ev e[16]; int n = 0;
+    for (int i = 0; i < 3; ++i) {
+        e[n++] = (ev){ 0, EV_ON, A[i], .8, 0, 0 };   e[n++] = (ev){ 1.5, EV_OFF, A[i], 0, 0, 0 };
+        e[n++] = (ev){ 1.5, EV_ON, B[i], .8, 0, 1 }; e[n++] = (ev){ 4, EV_OFF, B[i], 0, 0, 0 };
+    }
+    scen s; scen_init(&s, 120, e, n, 6);
+    scen_param(&s, STRUM_P_DIVISION, 2); scen_param(&s, STRUM_P_SLOT, 1); scen_param(&s, STRUM_P_CHORD_CHANGE, mode);
+    run(&s);
+    g_g0 = 0;
+    const char *P = PAT[1];
+    int want = 0;
+    for (int j = 0; j < 3; ++j) want += expect_step(what, 120, A, 3, P[j], 'A', j * 0.5, 0.5);
+    for (int j = 0; j < 5; ++j) want += expect_step(what, 120, B, 3, P[(mode ? j + 3 : j) % 8], 'A', 1.5 + j * 0.5, 0.5);
+    CHECK(count_on(0, 6, 120) == want, "%s: note-on %d, ждали %d", what, count_on(0, 6, 120), want);
+    check_pairs(what);
+}
+
+static int step_type(char c) { return c == 'D' ? STRUM_STEP_D : c == 'U' ? STRUM_STEP_U : c == 'X' ? STRUM_STEP_X : STRUM_STEP_REST; }
+static int step_str(char c) { return c == 'L' ? STRUM_STR_LOW : c == 'H' ? STRUM_STR_HIGH : STRUM_STR_ALL; }
+
+/* Свой банк: рисунки длины 3 и 5, STR LOW / HIGH, глушение по части струн; аккорд из 2 нот — STR берёт все */
+static void test20(void)
+{
+    static strum_bank bk;
+    bk = strum_factory_bank;
+    const char *T0 = "XDU", *S0 = "ALH", *T1 = "DU-DX", *S1 = "ALAHH";
+    bk.slot[0].len = 3; bk.slot[1].len = 5;
+    for (int k = 0; k < 3; ++k) { bk.slot[0].step[k] = strum_step_default(step_type(T0[k])); bk.slot[0].step[k].str = step_str(S0[k]); }
+    for (int k = 0; k < 5; ++k) { bk.slot[1].step[k] = strum_step_default(step_type(T1[k])); bk.slot[1].step[k].str = step_str(S1[k]); }
+    static const int K2[] = { 48, 55 };
+    for (int two = 0; two < 2; ++two) {
+        const char *what = two ? "сц.20 свой банк, аккорд из 2 нот" : "сц.20 свой банк, аккорд из 6 нот";
+        printf("%s\n", what);
+        const int *keys = two ? K2 : C6; int nk = two ? 2 : 6;
+        ev e[20]; int n = chord_evs(e, 0, keys, nk, 0, 8, 0);
+        e[n++] = (ev){ 3.0, EV_PARAM, 0, 1, STRUM_P_SLOT, 0 };
+        scen s; scen_init(&s, 120, e, n, 10); scen_param(&s, STRUM_P_DIVISION, 2); s.bank = &bk;
+        run(&s);
+        g_g0 = 0;
+        int want = 0;
+        for (int j = 0; j < 16; ++j) {
+            double t = j * 0.5;
+            if (t < 3.0) want += expect_step(what, 120, keys, nk, T0[j % 3], S0[j % 3], t, 0.5);
+            else         want += expect_step(what, 120, keys, nk, T1[j % 5], S1[j % 5], t, 0.5);
+        }
+        CHECK(count_on(0, 10, 120) == want, "%s: note-on %d, ждали %d", what, count_on(0, 10, 120), want);
+        check_pairs(what);
+    }
+}
+
+/* Круг сохранения банка; чтение с неизвестным полем, без поля типа, лишним слотом; повреждённый BANK */
+static uint8_t *w32(uint8_t *q, uint32_t v) { memcpy(q, &v, 4); return q + 4; }
+static uint8_t *w64(uint8_t *q, double v) { memcpy(q, &v, 8); return q + 8; }
+static void test21(void)
+{
+    printf("сц.21 сохранение банка\n");
+    static strum_bank bk, r;
+    bk = strum_factory_bank;
+    bk.slot[5].len = 13;
+    bk.slot[5].step[3] = (strum_step){ STRUM_STEP_X, STRUM_STR_HIGH, { 123, -40, 5, 127 } };
+    bk.slot[0].step[15] = (strum_step){ STRUM_STEP_D, STRUM_STR_LOW, { 0.5, 99.5, 1, 2 } };
+    strum_params p, q; strum_params_defaults(&p); p.v[STRUM_I_SLOT] = 5;
+    static uint8_t b[STRUM_STATE_MAX_BYTES];
+    size_t len = strum_state_save(&p, &bk, b, sizeof b);
+    CHECK(len > 0 && strum_state_load(&q, &r, b, len) && bank_eq(&bk, &r) && q.v[STRUM_I_SLOT] == 5, "круг сохранения банка");
+
+    /* своё BANK: 9 слотов; слот 1 — длина 40, шаг 0 = тип X и неизвестное поле 99; слот 2 — длина 0, шагов нет;
+     * слот 3 — шаг 0 только с TIME (тип остаётся заводской); слоты 4-8 — длины заводские; слот 9 пропускается */
+    static uint8_t m[1024]; uint8_t *z = m;
+    memcpy(z, "STRM", 4); z += 4; z = w32(z, 1);
+    z = w32(z, STRUM_STATE_BLOCK_BANK); uint8_t *blen = z; z += 4; uint8_t *body = z;
+    z = w32(z, 9);
+    z = w32(z, 40); z = w32(z, 1); z = w32(z, 2); z = w32(z, STRUM_SF_TYPE); z = w64(z, 2); z = w32(z, 99); z = w64(z, 5);
+    z = w32(z, 0); z = w32(z, 0);
+    z = w32(z, 8); z = w32(z, 1); z = w32(z, 1); z = w32(z, STRUM_SF_TIME); z = w64(z, 500);
+    for (int sl = 3; sl < 8; ++sl) { z = w32(z, (uint32_t)strum_factory_bank.slot[sl].len); z = w32(z, 0); }
+    z = w32(z, 4); z = w32(z, 1); z = w32(z, 1); z = w32(z, STRUM_SF_TIME); z = w64(z, 9);
+    w32(blen, (uint32_t)(z - body));
+    CHECK(strum_state_load(&q, &r, m, (size_t)(z - m)), "своё BANK читается");
+    strum_step x = strum_step_default(STRUM_STEP_X);
+    CHECK(r.slot[0].len == 16 && r.slot[0].step[0].type == STRUM_STEP_X && r.slot[0].step[0].st.time_ms == x.st.time_ms &&
+          r.slot[0].step[0].st.start == x.st.start, "слот 1: длина %d, шаг 0 тип %d", r.slot[0].len, r.slot[0].step[0].type);
+    CHECK(r.slot[0].step[1].type == STRUM_STEP_U, "слот 1, шаг 1 без данных — заводской");
+    CHECK(r.slot[1].len == 1, "длина 0 → 1: %d", r.slot[1].len);
+    CHECK(r.slot[2].step[0].type == STRUM_STEP_D && r.slot[2].step[0].st.time_ms == 200, "без поля типа: тип %d, TIME %g (обрезка 200)",
+          r.slot[2].step[0].type, r.slot[2].step[0].st.time_ms);
+    CHECK(bank_eq(&(strum_bank){ { r.slot[0], r.slot[1], r.slot[2], strum_factory_bank.slot[3], strum_factory_bank.slot[4],
+          strum_factory_bank.slot[5], strum_factory_bank.slot[6], strum_factory_bank.slot[7] } }, &r), "слоты 4-8 заводские");
+    CHECK(q.v[STRUM_I_SLOT] == 0, "без PARAMS — Slot по умолчанию");
+    /* повреждённый: у шага слота 1 пар больше, чем данных */
+    static strum_bank keep; keep = r;
+    w32(m + 8 + 8 + 4 + 8, 1000);
+    CHECK(!strum_state_load(&q, &r, m, (size_t)(z - m)) && bank_eq(&keep, &r), "повреждённый BANK отвергнут, банк цел");
+}
+
+/* Тройной буфер на двух потоках: писатель публикует банки, где все поля = номер; читатель ни разу не видит
+ * смешанной копии и номера не идут назад. */
+#define TB_N 200000
+static strum_bank3 g_tb;
+static atomic_int g_tb_done;
+static void fill(strum_bank *b, int c)
+{
+    for (int s = 0; s < STRUM_SLOTS; ++s) {
+        b->slot[s].len = c;
+        for (int k = 0; k < STRUM_STEPS; ++k) {
+            strum_step *t = &b->slot[s].step[k];
+            t->type = t->str = c; t->st.time_ms = t->st.shape = t->st.start = t->st.end = c;
+        }
+    }
+}
+static void *tb_writer(void *arg)
+{
+    (void)arg;
+    static strum_bank b;
+    for (int c = 1; c <= TB_N; ++c) { fill(&b, c); strum_bank3_publish(&g_tb, &b); }
+    atomic_store(&g_tb_done, 1);
+    return NULL;
+}
+static void test22(void)
+{
+    printf("сц.22 тройной буфер банка, два потока\n");
+    static strum_bank z; fill(&z, 0);
+    strum_bank3_init(&g_tb, &z);
+    pthread_t th; pthread_create(&th, NULL, tb_writer, NULL);
+    int last = 0, torn = 0, back = 0, seen = 0;
+    long long reads = 0;
+    for (;;) {
+        int done = atomic_load(&g_tb_done);
+        const strum_bank *b = strum_bank3_acquire(&g_tb);
+        int c = b->slot[0].len; bool ok = true;
+        for (int s = 0; s < STRUM_SLOTS && ok; ++s) {
+            if (b->slot[s].len != c) ok = false;
+            for (int k = 0; k < STRUM_STEPS && ok; ++k) {
+                const strum_step *t = &b->slot[s].step[k];
+                if (t->type != c || t->str != c || t->st.time_ms != c || t->st.shape != c || t->st.start != c || t->st.end != c) ok = false;
+            }
+        }
+        if (!ok) torn++;
+        if (c < last) back++;
+        if (c != last) seen++;
+        last = c; reads++;
+        if (done && (c == TB_N || reads > 1000000000LL)) break;
+    }
+    pthread_join(th, NULL);
+    CHECK(torn == 0, "рваных копий: %d", torn);
+    CHECK(back == 0, "номер назад: %d раз", back);
+    CHECK(last == TB_N, "последний банк не дошёл: %d", last);
+    CHECK(seen > 100, "читатель почти не видел обменов: %d", seen);
+    printf("  чтений %lld, разных банков увидено %d\n", reads, seen);
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -790,6 +1055,7 @@ int main(void)
     test3(1); test3(0);
     test4(); test5(); test6(); test7(); test8(); test9(); test10(); test11(); test12(); test13();
     test14(); test15(); test16(0); test16(1);
+    test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
     if (g_fail) printf("ошибок: %d\n", g_fail);
     return g_fail ? 1 : 0;

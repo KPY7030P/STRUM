@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include "params.h"
 #include "curve.h"
+#include "bank.h"
 #include "chord.h"
 #include "voices.h"
 
@@ -34,6 +35,7 @@ typedef struct { double beat; int16_t ch, key; float vel; double gate; } strum_p
 
 typedef struct {
     strum_params  params;           /* значения; ядро читает их в момент начала удара */
+    const strum_bank *bank;         /* рисунки: копия аудиопотока (plugin.c), по умолчанию — заводской банк */
     strum_chord   chord;
     strum_voices  voices;
     double        tempo;            /* темп блока: перевод окна аккорда из мс в доли */
@@ -43,7 +45,7 @@ typedef struct {
 
     bool          running;          /* цикл: генератор следующего удара */
     double        next_beat;        /* старт следующего удара */
-    int           next_dir;
+    uint64_t      next_step;        /* счётчик шагов от первого нажатия; шаг рисунка = счётчик % длина слота */
 
     strum_pending pend[STRUM_CHORD_NOTES];   /* несыгранные струны текущего удара, по времени */
     int           npend;

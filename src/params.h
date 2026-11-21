@@ -6,13 +6,14 @@
 #include <stdbool.h>
 
 /* id стабильны навсегда: удалённый id не отдаётся (2-9 — кривые и силы этапа 1, ушли в этапе 3).
- * Следующий свободный — 14. */
+ * Следующий свободный — 15. */
 enum {
     STRUM_P_DIVISION      = 1,
     STRUM_P_RELEASE_STOPS = 10,
     STRUM_P_CHORD_WINDOW  = 11,
     STRUM_P_GATE          = 12,
     STRUM_P_CHORD_CHANGE  = 13,
+    STRUM_P_SLOT          = 14,
 };
 
 /* Индексы таблицы (порядок на панели устройства). Значения strum_params — по индексу. */
@@ -22,6 +23,7 @@ enum {
     STRUM_I_CHORD_WINDOW,
     STRUM_I_GATE,
     STRUM_I_CHORD_CHANGE,
+    STRUM_I_SLOT,
     STRUM_NPARAMS
 };
 

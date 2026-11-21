@@ -1,0 +1,47 @@
+/* Рисунки боя: 8 слотов по 16 шагов (данные рисунка, не параметры хоста — DECISIONS, решение (б)).
+ * Тройной буфер банка между главным потоком и аудиопотоком. */
+#ifndef STRUM_BANK_H
+#define STRUM_BANK_H
+#include <stdatomic.h>
+#include "curve.h"
+
+#define STRUM_SLOTS 8
+#define STRUM_STEPS 16
+
+/* Тип шага: удар вниз, вверх, глушение, пауза (удара нет, сетка идёт). */
+enum { STRUM_STEP_D, STRUM_STEP_U, STRUM_STEP_X, STRUM_STEP_REST, STRUM_STEP_TYPES };
+/* Струны шага: все, нижние 3, верхние 3 (по высоте; в аккорде из 3 и меньше — все). */
+enum { STRUM_STR_ALL, STRUM_STR_LOW, STRUM_STR_HIGH, STRUM_STR_N };
+
+typedef struct {
+    int          type;   /* STRUM_STEP_* */
+    int          str;    /* STRUM_STR_* */
+    strum_stroke st;     /* TIME, SHAPE, START, END; у глушения играет только START */
+} strum_step;
+
+typedef struct {
+    int        len;                 /* 1…16 шагов; шаг = полупериод Division */
+    strum_step step[STRUM_STEPS];   /* шаги за len тоже хранятся: окно потом удлиняет рисунок */
+} strum_pattern;
+
+typedef struct { strum_pattern slot[STRUM_SLOTS]; } strum_bank;
+
+/* Заводской банк (рисунки макета v4; слоты 4, 7, 8 — DECISIONS «Этап 4: исполнение»). */
+extern const strum_bank strum_factory_bank;
+/* Шаг типа type с настройками по умолчанию (как в макете v4), струны — все. */
+strum_step strum_step_default(int type);
+
+/* Тройной буфер: пишет один поток (главный), читает один (аудио). Никто не ждёт, рваной копии не бывает. */
+typedef struct {
+    strum_bank   buf[3];
+    atomic_uint  mid;    /* индекс средней копии | STRUM_BANK3_NEW */
+    unsigned     w, r;   /* своя копия писателя и читателя */
+} strum_bank3;
+
+void strum_bank3_init(strum_bank3 *t, const strum_bank *b);
+/* Писатель: копирует b в свою копию и меняет её местами со средней. */
+void strum_bank3_publish(strum_bank3 *t, const strum_bank *b);
+/* Читатель: если есть новое — берёт среднюю копию себе. Возвращает свою копию. */
+const strum_bank *strum_bank3_acquire(strum_bank3 *t);
+
+#endif

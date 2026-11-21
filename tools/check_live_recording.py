@@ -9,8 +9,8 @@
 
 Читает записанное на дорожке «Запись выхода» и сверяет с тем, что должно было прозвучать по сценарию
 (tools/live_scenario.py). Ожидаемое считает своя короткая копия поведения STRUM на Python (независимо от
-кода плагина): удары вниз и вверх, кривая TIME + SHAPE, сила START → END, Gate, повтор высоты, Release Stops,
-смена аккорда (и Chord Change «конец в начало»).
+кода плагина): рисунки слотов (вниз, вверх, глушение, пауза, часть струн), кривая TIME + SHAPE, сила
+START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»).
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
 допуск — один блок Live (--block, сэмплов), если ступень была за блок до ноты или раньше её на этом блоке.
@@ -46,6 +46,12 @@ TOL_SAMPLES = 2
 
 # ---------- своя копия поведения STRUM ----------
 
+def mute_layout(st, n, tempo, lim):
+    """Глушение из n струн: через 1.5 мс, одна сила START; не дальше 0.95 · lim."""
+    return [(min(k * S.MUTE_SPREAD_MS / 1000.0 * float(tempo) / 60.0, 0.95 * float(lim)), math.floor(st[2] + 0.5))
+            for k in range(n)]
+
+
 def stroke_layout(st, n, tempo, lim):
     """Удар из n струн: [(смещение в долях, сила)]. TIME · x^(2^(SHAPE/100)), x = k/(N−1); не дальше 0.95 · lim."""
     time_ms, shape, vs, ve = st
@@ -72,7 +78,7 @@ def simulate(quant=None):
     order = [0]
     sounding = {}               # key → индекс в notes
     notes = []                  # [on, key, vel, off]
-    st = dict(running=False, next=None, dir=0, win=None, g0=None, pend=[])
+    st = dict(running=False, next=None, no=0, win=None, g0=None, pend=[])
 
     def step():
         return S.DIVISION_LOOP[int(params[1])] / 2
@@ -83,21 +89,32 @@ def simulate(quant=None):
         sounding[key] = len(notes)
         notes.append([t, key, vel, off])
 
-    def start(t, grid, d):
+    def start(t, grid, no):     # шаг no рисунка текущего слота
         chord = sorted(k for k, _ in held[-6:])
         if not chord:
             st['running'] = False; return
-        s = step(); gate = params[12] * float(s); n = len(chord)
-        nxt = grid + s
-        while nxt <= t: nxt += s
+        pat, strs = S.FACTORY[int(params[14])]
+        typ = pat[no % len(pat)]; sel = strs[no % len(pat)] if strs else 'A'
+        s = step(); n = len(chord)
+        nxt = grid + s; adv = 1
+        while nxt <= t: nxt += s; adv += 1
+        st['running'] = True; st['no'] = no + adv
+        st['next'] = nxt
+        if typ == '-': return                       # пауза: удара нет, сетка идёт
+        lo, hi = 0, n
+        if sel == 'L' and n > 3: hi = 3
+        if sel == 'H' and n > 3: lo = n - 3
+        part = chord[lo:hi]; m = len(part)
+        if typ == 'X':
+            lay = mute_layout(S.STROKE['X'], m, tempo(t), nxt - t); gate = S.MUTE_LEN_MS / 1000.0 * float(tempo(t)) / 60.0
+        else:
+            lay = stroke_layout(S.STROKE[typ], m, tempo(t), nxt - t); gate = params[12] * float(s)
         st['pend'] = []
-        for k, (off, vel) in enumerate(stroke_layout(S.STROKE_DOWN if d == 0 else S.STROKE_UP, n, tempo(t), nxt - t)):
-            key = chord[k] if d == 0 else chord[n - 1 - k]
+        for k, (off, vel) in enumerate(lay):
+            key = part[m - 1 - k] if typ == 'U' else part[k]
             if vel <= 0: continue
             on = float(t) + off
             st['pend'].append((on, key, vel, on + gate))
-        st['running'] = True; st['dir'] = 1 - d
-        st['next'] = nxt
 
     def stop_all():
         st['win'] = None; st['running'] = False
@@ -122,7 +139,7 @@ def simulate(quant=None):
                 w = st['win']; st['win'] = None
                 if held: start(w, st['g0'], 0)
             elif kind == 2:
-                start(st['next'], st['next'], st['dir'])
+                start(st['next'], st['next'], st['no'])
             else:
                 on, key, vel, off = st['pend'].pop(0)
                 note_on(on, key, vel, off)

@@ -19,6 +19,7 @@ static const strum_param_def k_params[STRUM_NPARAMS] = {   /* порядок —
     { STRUM_P_CHORD_WINDOW,  "Chord Window",   STRUM_PK_FLOAT,    0,  50,   0 },
     { STRUM_P_GATE,          "Gate",           STRUM_PK_FLOAT, 0.05,   4,   1 },
     { STRUM_P_CHORD_CHANGE,  "Chord Change",   STRUM_PK_ENUM,     0,   1,   0 },
+    { STRUM_P_SLOT,          "Slot",           STRUM_PK_ENUM,     0,   7,   0 },   /* пункт 0…7 = слот 1…8 */
 };
 
 const strum_param_def *strum_param_def_at(int index)
@@ -66,6 +67,7 @@ void strum_param_to_text(int index, double v, char *buf, size_t cap)
     case STRUM_P_CHORD_WINDOW:  snprintf(buf, cap, "%.1f ms", v); break;
     case STRUM_P_GATE:          snprintf(buf, cap, "%.2f", v); break;
     case STRUM_P_CHORD_CHANGE:  snprintf(buf, cap, "%s", v >= 0.5 ? "Continue" : "Restart"); break;
+    case STRUM_P_SLOT:          snprintf(buf, cap, "%d", (int)v + 1); break;
     default:
         if (d->kind == STRUM_PK_INT) snprintf(buf, cap, "%d", (int)v);
         else                         snprintf(buf, cap, "%.0f", v);
@@ -94,6 +96,10 @@ bool strum_param_from_text(int index, const char *s, double *out)
     if (d->id == STRUM_P_CHORD_CHANGE) {
         if (!strncmp(s, "Restart", 7) || !strncmp(s, "restart", 7) || *s == '0') { *out = 0; return true; }
         if (!strncmp(s, "Continue", 8) || !strncmp(s, "continue", 8) || *s == '1') { *out = 1; return true; }
+        return false;
+    }
+    if (d->id == STRUM_P_SLOT) {                             /* текст «1»…«8» → пункт 0…7 */
+        if (*s >= '1' && *s <= '8' && !isdigit((unsigned char)s[1])) { *out = *s - '1'; return true; }
         return false;
     }
     char *end;
