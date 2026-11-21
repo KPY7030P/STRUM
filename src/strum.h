@@ -76,6 +76,9 @@ int  strum_block(strum *s, double start_beat, double samples_per_beat, double te
  * следующего блока (вне process CLAP события вывести не даёт). */
 void strum_forget(strum *s);
 
+/* Сдвиг swing шага no общего счётчика сетки (доли): нечётный — на swing % · step / 3. Ядро и лента окна. */
+double strum_swing_shift(double swing, uint64_t no, double step);
+
 /* Раскладка шага рисунка — одна формула на звук и ленту окна. n струн аккорда по высоте (0 — низкая), held_vel —
  * их входные велосити (NULL — 1). Выход в порядке игры: str[k] — номер струны по высоте, off[k] — смещение от
  * старта удара в долях, vel[k] — сила 0..127; *len — длина нот в долях (у удара gate_beats, у глушения 35 мс).

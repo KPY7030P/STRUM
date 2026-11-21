@@ -110,10 +110,10 @@ struct strum_gui {
     struct {
         bool    on, begun, dirty_sent;
         elem    el;
-        int     y0, sel;
+        int     y0, slot;            /* слот на начале протяжки: сменился (лента) — протяжка удара брошена */
         double  v0;
         double  base[STRUM_STEPS];   /* поле у всех шагов на начале протяжки (LINK) */
-        unsigned load_version;
+        unsigned load_version;       /* state.load посреди протяжки: удар — бросить, параметр — закрыть END */
     } drag;
     struct { bool on; elem el; char text[8]; bool bad; HWND prev_focus; } entry;
     char     msg[40];
@@ -122,7 +122,6 @@ struct strum_gui {
     int      wheel_acc;
     double   snap_pv[STRUM_NPARAMS], snap_tempo;
     unsigned snap_load;
-    bool     snap_msg;
 };
 
 static int g_class_users;
@@ -328,10 +327,7 @@ typedef struct {
     int    xs[STRUM_STEPS];      /* начало шага со сдвигом swing, px */
 } lanegeo;
 
-static double swing_of(strum_gui *g, int j, double step)
-{
-    return (j & 1) ? P(g, STRUM_I_SWING) / 100.0 * step / 3.0 : 0;
-}
+static double swing_of(strum_gui *g, int j, double step) { return strum_swing_shift(P(g, STRUM_I_SWING), (uint64_t)j, step); }
 
 static void lane_geo(strum_gui *g, lanegeo *lg, int len)
 {
@@ -823,8 +819,26 @@ static void drag_end(strum_gui *g)
     redraw(g);
 }
 
+/* Протяжка ещё про те данные, с которых началась? Нет (лента сменила слот, state.load) — удар бросается без
+ * записи старых чисел поверх новых, параметр закрывается END. */
+static bool drag_valid(strum_gui *g)
+{
+    if (!g->drag.on) return false;
+    bool loaded = *g->m.load_version != g->drag.load_version;
+    if (g->drag.el.r.ck == CK_FIELD && (loaded || cur_slot(g) != g->drag.slot)) {
+        g->drag.on = false;
+        if (g->wnd && GetCapture() == g->wnd) ReleaseCapture();
+        g->stuck[0] = 0;
+        redraw(g);
+        return false;
+    }
+    if (loaded) { drag_end(g); return false; }
+    return true;
+}
+
 static void drag_move(strum_gui *g, int y, bool fine)
 {
+    if (!drag_valid(g)) return;
     double dy = (g->drag.y0 - y) * (fine ? 0.2 : 1.0);
     cellref r = g->drag.el.r;
     if (r.ck == CK_PARAM) {
@@ -947,7 +961,7 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
             set_cell(g, e.r, v > hi ? lo : v);
         } else {
             g->drag.on = true; g->drag.begun = false; g->drag.dirty_sent = false;
-            g->drag.el = e; g->drag.y0 = y; g->drag.v0 = cell_value(g, e.r); g->drag.sel = cur_sel(g);
+            g->drag.el = e; g->drag.y0 = y; g->drag.v0 = cell_value(g, e.r); g->drag.slot = cur_slot(g);
             g->drag.load_version = *g->m.load_version;
             if (e.r.ck == CK_FIELD) field_base(g, e.r.id, g->drag.base);
             if (g->wnd) SetCapture(g->wnd);
@@ -1011,13 +1025,10 @@ static void tick(strum_gui *g)
     if (t != g->snap_tempo) { g->snap_tempo = t; ch = true; }
     if (*g->m.load_version != g->snap_load) {
         g->snap_load = *g->m.load_version; ch = true;
-        if (g->drag.on && g->drag.el.r.ck == CK_FIELD) {   /* state.load посреди протяжки удара: бросить */
-            g->drag.on = false;
-            if (g->wnd && GetCapture() == g->wnd) ReleaseCapture();
-        }
         entry_close(g, false);
     }
     if (g->msg[0] && GetTickCount() - g->msg_t > 2500) { g->msg[0] = 0; ch = true; }
+    drag_valid(g);
     if (ch) redraw(g);
 }
 

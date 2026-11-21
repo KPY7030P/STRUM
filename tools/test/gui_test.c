@@ -587,9 +587,10 @@ static void t_formula(inst *x)
     static const double tempos[] = { 70, 120, 160 };
     static const int divs[] = { 2, 3, 4 };
     int bad = 0, checked = 0;
-    for (int ti = 0; ti < 3; ++ti) for (int di = 0; di < 3; ++di) for (int slot = 0; slot < STRUM_SLOTS; ++slot) {
-        g_tempo = tempos[ti];
-        push_param(STRUM_P_SLOT, slot); push_param(STRUM_P_DIVISION, divs[di]);
+    for (int ti = 0; ti < 4; ++ti) for (int di = 0; di < 3; ++di) for (int slot = 0; slot < STRUM_SLOTS; ++slot) {
+        g_tempo = tempos[ti % 3];
+        double swing = ti == 3 ? 50 : 0;            /* четвёртый проход: 120 и Swing 50 */
+        push_param(STRUM_P_SLOT, slot); push_param(STRUM_P_DIVISION, divs[di]); push_param(STRUM_P_SWING, swing);
         process(x->p, 64);
         timer(x);
         grab(x);
@@ -600,11 +601,12 @@ static void t_formula(inst *x)
             const strum_step *sp = &pt->step[j];
             if (sp->type != STRUM_STEP_D && sp->type != STRUM_STEP_U) continue;
             int str[6]; double off[6], len; float vel[6];
-            int m = strum_step_layout(sp, 6, bpms, 0.95 * step, step, NULL, NULL, str, off, vel, &len);
+            double sh0 = (j & 1) ? swing / 100 * step / 3 : 0, sh1 = ((j + 1) & 1) ? swing / 100 * step / 3 : 0;
+            int m = strum_step_layout(sp, 6, bpms, 0.95 * (step + sh1 - sh0), step, NULL, NULL, str, off, vel, &len);
             int sel = j == 0;                       /* выбранный шаг — один на все слоты */
             for (int k = 0; k < m; ++k) {
                 if (vel[k] <= 0) continue;
-                int px = 52 + (int)lround(j * sw) + 2 + (int)lround(off[k] * u), y = 52 + 18 * str[k];
+                int px = 52 + (int)lround(j * sw) + (int)lround(sh0 * u) + 2 + (int)lround(off[k] * u), y = 52 + 18 * str[k];
                 int h = 2 + (int)lround(vel[k] / 127.0 * 13);
                 uint32_t want = sp->type == STRUM_STEP_D ? (sel ? 0xF0A040 : 0xB07830) : (sel ? 0x50B8D8 : 0x3A88A0);
                 ++checked;
@@ -612,13 +614,13 @@ static void t_formula(inst *x)
                     if (bad < 5) printf("    темп %g div %d слот %d шаг %d струна %d: x %d %06x\n", g_tempo, divs[di], slot + 1, j + 1, str[k], px, pix(x, px + 1, y));
                     ++bad;
                 }
-                if (off[k] / step > 0.95 + 1e-9) ++bad;
+                if (off[k] > 0.95 * (step + sh1 - sh0) + 1e-9) ++bad;
             }
         }
     }
     CHECK(bad == 0 && checked > 500, "столбики: %d неверных из %d", bad, checked);
     g_tempo = 120;
-    push_param(STRUM_P_SLOT, 0); push_param(STRUM_P_DIVISION, 2);
+    push_param(STRUM_P_SLOT, 0); push_param(STRUM_P_DIVISION, 2); push_param(STRUM_P_SWING, 0);
     process(x->p, 64);
     timer(x);
 }
@@ -720,11 +722,31 @@ static void t_life(void)
     box tb = cell_box(0, 6);
     down(&x, cx(tb), cy(tb), 0); move(&x, cx(tb), cy(tb) - 10, MK_LBUTTON);
     g_slen = saved;
-    load_state(&x);
-    timer(&x);
+    load_state(&x);                                 /* без тика таймера: движение мыши сразу после load */
     move(&x, cx(tb), cy(tb) - 40, MK_LBUTTON); up(&x, cx(tb), cy(tb) - 40);
     read_state(&x);
     CHECK(g_bank.slot[0].step[0].st.time_ms == 45, "после load протяжка не пишет поверх: %g", g_bank.slot[0].step[0].st.time_ms);
+    /* лента сменила слот посреди протяжки удара — протяжка брошена, новый слот цел */
+    down(&x, cx(tb), cy(tb), 0); move(&x, cx(tb), cy(tb) - 10, MK_LBUTTON);
+    push_param(STRUM_P_SLOT, 1);
+    process(x.p, 64);
+    move(&x, cx(tb), cy(tb) - 40, MK_LBUTTON); up(&x, cx(tb), cy(tb) - 40);
+    read_state(&x);
+    CHECK(g_bank.slot[0].step[0].st.time_ms == 55 && g_bank.slot[1].step[0].st.time_ms == 45 && g_bank.slot[1].step[2].st.time_ms == 45,
+          "смена слота посреди протяжки: слот 1 %g, слот 2 %g %g", g_bank.slot[0].step[0].st.time_ms,
+          g_bank.slot[1].step[0].st.time_ms, g_bank.slot[1].step[2].st.time_ms);
+    /* load посреди протяжки параметра — жест закрыт END */
+    click(&x, k_tab_x[2], 160, 0);
+    reset_out();
+    down(&x, cx(b), cy(b), 0); move(&x, cx(b), cy(b) - 10, MK_LBUTTON);
+    load_state(&x);
+    move(&x, cx(b), cy(b) - 30, MK_LBUTTON);
+    process(x.p, 64);
+    c = gestures(ids[0]);
+    CHECK(c.begin == 1 && c.end == 1, "load посреди протяжки параметра: END: %d/%d", c.begin, c.end);
+    up(&x, cx(b), cy(b) - 30);
+    process(x.p, 64);
+    CHECK(gestures(ids[0]).end == 1, "отпускание после load — второго END нет");
     close_inst(&x);
 }
 

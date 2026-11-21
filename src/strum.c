@@ -58,9 +58,13 @@ static const strum_step *step_at(const strum *s, uint64_t no)
 
 /* Swing (этап 5): нечётный шаг общего счётчика (не шаг рисунка: при нечётной длине рисунка оттяжка остаётся на
  * сетке) стартует позже своей точки сетки на Swing · полупериод / 3 (100 % = триоль). Сетка не сдвигается. */
+double strum_swing_shift(double swing, uint64_t no, double step)
+{
+    return (no & 1) ? swing / 100.0 * step / 3.0 : 0.0;
+}
 static double swing_shift(const strum *s, uint64_t no, double step)
 {
-    return (no & 1) ? param(s, STRUM_I_SWING) / 100.0 * step / 3.0 : 0.0;
+    return strum_swing_shift(param(s, STRUM_I_SWING), no, step);
 }
 
 /* Шаг no рисунка стартует в beat; grid — его точка сетки (у первого шага g0; у остальных beat = grid + swing).
