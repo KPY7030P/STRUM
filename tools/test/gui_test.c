@@ -364,6 +364,17 @@ static void t_param_cells(inst *x)
             int idx = strum_param_index(ids[i]);
             const strum_param_def *d = strum_param_def_at(idx);
             box b = cell_box(i, n);
+            /* CHORD: TYPE живая при MODE TYPE, KEY и SCALE — при SCALE, VOICE — при MODE не OFF (ui-concept 3.2).
+             * Сначала — что тусклая ячейка не реагирует, потом нужный MODE от хоста. */
+            int need = ids[i] == 21 ? 1 : (ids[i] == 22 || ids[i] == 23 || ids[i] == 24) ? 2 : -1;
+            if (need > 0) {
+                push_param(20, 0); process(x->p, 64); timer(x);
+                reset_out();
+                click(x, cx(b), cy(b), 0);
+                process(x->p, 64);
+                CHECK(any_gestures() == 0, "%s при MODE OFF тусклая: %d жестов", d->name, any_gestures());
+                push_param(20, need); process(x->p, 64); timer(x);
+            }
             double before = value(x, ids[i]);
             reset_out();
             if (d->kind == STRUM_PK_FLOAT) drag(x, cx(b), cy(b), before >= d->max ? -40 : 40);
@@ -385,6 +396,12 @@ static void t_param_cells(inst *x)
             dblclick(x, cx(b), cy(b));
             process(x->p, 64);
             CHECK(value(x, ids[i]) == d->def, "%s двойной щелчок: %g, ждали %g", d->name, value(x, ids[i]), d->def);
+        }
+        if (tab == 0) {                            /* кадр CHORD в режиме SCALE: все ячейки живые */
+            push_param(20, 2); push_param(24, 0); process(x->p, 64); timer(x);
+            grab(x);
+            save_bmp("window-chord-scale");
+            push_param(20, 0); process(x->p, 64); timer(x);
         }
         grab(x);
         save_bmp(tab == 0 ? "window-chord" : "window-feel");
