@@ -278,6 +278,12 @@ clear(synth_t)
 devs = synth_t.find('DeviceChain/DeviceChain/Devices')
 for d in list(devs):
     if d.tag != 'Drift': devs.remove(d)
+# Пэд демо (атака 0.11 с, sustain 0.8) сливает удар в один аккорд: делаем щипок — каждая струна слышна отдельно
+drift = devs.find('Drift')
+for name, v in (('Envelope1_Attack', 0.001), ('Envelope1_Decay', 1.0), ('Envelope1_Sustain', 0.0),
+                ('Envelope1_Release', 0.3)):
+    drift.find(f'{name}/Manual').set('Value', repr(v))
+drift.find('Global_VoiceMode').set('Value', '0')          # Poly
 renumber(synth_t)
 set_name(synth_t, 'Звук (Drift)')
 synth_t.find('Color').set('Value', '26')

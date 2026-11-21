@@ -2,6 +2,7 @@
 
     python tools/check_live_recording.py [путь к .als] [--sr 48000] [-v]
     python tools/check_live_recording.py --plugin build/tests/clap_host.exe build/out/STRUM.clap [блок]
+    --bars A-B: сверять только ноты, что начинаются в тактах A..B (для tools/live_auto.py)
 
 Второй вид — без Live: тот же сценарий прогоняется через настоящий STRUM.clap в мини-хосте, и его выход
 сверяется так же, как запись (проверяет и плагин, и саму сверку до похода в Live).
@@ -32,6 +33,11 @@ if '--sr' in args:
 BLOCK = 512
 if '--block' in args:
     BLOCK = int(args[args.index('--block') + 1]); del args[args.index('--block'):args.index('--block') + 2]
+BARS = None
+if '--bars' in args:
+    i = args.index('--bars'); BARS = tuple(int(x) for x in args[i + 1].split('-')); del args[i:i + 2]
+    if len(BARS) != 2 or not 1 <= BARS[0] <= BARS[1]:
+        sys.exit('--bars A-B: A и B — номера тактов, A <= B')
 args = [a for a in args if a != '-v']
 path = args[0] if args else os.path.join(REPO, 'live', 'STRUM Test Project', 'STRUM Test.als')
 TOL_SAMPLES = 2
@@ -220,10 +226,15 @@ def main():
     tol = tol_at(0)
     print(f'ожидается нот: {len(exp)}, записано: {len(rec)}  (частота {SR:.0f}, допуск {tol_samples} сэмпла, '
           f'у ступени темпа — блок {BLOCK})')
+    if BARS:
+        inb = lambda t: S.bar(BARS[0]) - tol <= t < S.bar(BARS[1] + 1) - tol
+        exp = [e for e in exp if inb(e[0])]; rec = [r for r in rec if inb(r[0])]
+        print(f'только такты {BARS[0]}-{BARS[1]}: ждём {len(exp)}, записано {len(rec)}')
     if not rec:
-        print('на «Запись выхода» ничего не записано'); return 1
-    r0 = rec[0][0]
-    exp = [e for e in exp if e[0] >= r0 - tol]          # запись могла начаться позже такта 1
+        print('на «Запись выхода» ничего не записано'); return 2
+    if not BARS:                                        # руками запись могла начаться позже такта 1
+        r0 = rec[0][0]
+        exp = [e for e in exp if e[0] >= r0 - tol]
     used = [False] * len(rec)
     bad_by_bar = {}
     worst = 0.0
@@ -254,7 +265,8 @@ def main():
     zero = [r for r in rec if r[2] <= 1e-9]
     for t, k, d, v in zero:
         bad_by_bar.setdefault(int(t // 4) + 1, []).append(f'нота {k} нулевой длины на {t % 4 + 1:.4f}')
-    for b in range(1, S.LAST_BAR + 3):
+    bars = range(BARS[0], BARS[1] + 1) if BARS else range(1, S.LAST_BAR + 3)
+    for b in sorted(set(bars) | set(bad_by_bar)):
         n = sum(1 for e in exp if int(e[0] // 4) + 1 == b)
         if b in bad_by_bar:
             print(f'такт {b:2d}: {n:3d} нот — РАСХОЖДЕНИЯ:')
