@@ -12,6 +12,9 @@ typedef struct {
     bool     started;
     bool     had_pos;       /* у прошлого блока была позиция транспорта */
     double   pos;           /* позиция транспорта прошлого блока */
+    /* последнее решение (для журнала хоста) */
+    double   last_delta, last_expected;
+    bool     last_jump;
 } strum_clock;
 
 void clock_reset(strum_clock *c, double sample_rate);

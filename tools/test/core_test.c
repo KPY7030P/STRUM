@@ -1,4 +1,4 @@
-/* core_test: ядро STRUM без CLAP. Сценарии 1-7 и 10-12 из docs/ARCHITECTURE.md («Как тестировать»).
+/* core_test: ядро STRUM без CLAP. Сценарии 1-13 из docs/ARCHITECTURE.md («Как тестировать»).
  * Ожидаемые моменты считаются своей копией формул (не через curve.c). Выход: 0 — всё прошло. */
 #include "../../src/strum.h"
 #include "../../src/clock.h"
@@ -449,13 +449,221 @@ static void test13(void)
     check_pairs("сц.13");
 }
 
+/* ---------- сценарии 8-9: хост с картой темпа, лупом, стопом (этап 2) ----------
+ * Хост ведётся по сэмплам: pos[s] — позиция транспорта в сэмпле s. Темп блока, который видит плагин, — темп в
+ * начале блока. Два способа хода позиции: MID — темп меняется в своём сэмпле (внутри блока), EDGE — темп
+ * блока держится до его конца (как VST3: один темп на блок). Ноты приходят в сэмпл, ближайший к своей доле. */
+#define HMAX 2000000
+static double h_pos[HMAX]; static bool h_play[HMAX];
+typedef struct { double beat, from, to; } tseg;          /* с доли beat: темп from → to линейно до следующего */
+typedef struct {
+    const tseg *seg; int nseg;
+    bool  edge;                     /* темп меняется только на границе блока */
+    double loop_s, loop_e;          /* луп (loop_e > loop_s) */
+    long long stop_from, stop_to;   /* транспорт стоит на [stop_from, stop_to) */
+    double start_pos;               /* позиция после стопа (старт с середины) */
+    long long jump_at; double jump_to;   /* перескок вперёд в сэмпле jump_at */
+    long long total;
+    const int *blocks; int nblocks;
+} hostsc;
+
+static double tempo_of(const hostsc *h, double b)
+{
+    int i = 0;
+    while (i + 1 < h->nseg && h->seg[i + 1].beat <= b) ++i;
+    const tseg *s = &h->seg[i];
+    if (i + 1 < h->nseg && s->from != s->to)
+        return s->from + (s->to - s->from) * (b - s->beat) / (h->seg[i + 1].beat - s->beat);
+    return s->from;
+}
+
+/* Позиция транспорта по сэмплам и блоки */
+static int h_blk_at[65536], h_blk_n;
+static void host_build(const hostsc *h)
+{
+    double pos = 0, blk_tempo = tempo_of(h, 0);
+    long long at = 0; int bi = 0; h_blk_n = 0;
+    long long next_blk = 0;
+    for (long long s = 0; s < h->total; ++s) {
+        if (s == next_blk) {
+            h_blk_at[h_blk_n++] = (int)s;
+            next_blk = s + h->blocks[bi++ % h->nblocks];
+            blk_tempo = tempo_of(h, pos);
+        }
+        bool play = !(s >= h->stop_from && s < h->stop_to);
+        if (s == h->stop_to && h->stop_to > h->stop_from) pos = h->start_pos;
+        if (s == h->jump_at) pos = h->jump_to;
+        h_pos[s] = pos; h_play[s] = play;
+        if (play) {
+            pos += (h->edge ? blk_tempo : tempo_of(h, pos)) / 60.0 / SR;
+            if (h->loop_e > h->loop_s && pos >= h->loop_e) pos -= h->loop_e - h->loop_s;
+        }
+        (void)at;
+    }
+    h_blk_at[h_blk_n] = (int)h->total;
+}
+/* Первый сэмпл, где транспорт ближе всего к доле b (на возрастающем участке) */
+static long long host_sample(double b)
+{
+    long long s = 0;
+    while (s + 1 < HMAX && h_pos[s + 1] <= b && h_pos[s + 1] >= h_pos[s]) ++s;
+    if (s + 1 < HMAX && fabs(h_pos[s + 1] - b) < fabs(h_pos[s] - b)) ++s;
+    return s;
+}
+
+typedef struct { long long t; int type, key; } hev;
+/* Гонит ядро как plugin.c: темп блока, позиция, если играет; стоп → forget. */
+static void run_host(const hostsc *h, const hev *e, int ne, int division)
+{
+    static strum st; strum_init(&st);
+    st.params.v[STRUM_P_DIVISION - 1] = division;
+    strum_clock ck; clock_reset(&ck, SR);
+    static strum_in in[256]; static strum_out out[4096];
+    bool was_playing = false;
+    g_nrec = 0;
+    int ei = 0;
+    for (int b = 0; b < h_blk_n; ++b) {
+        long long at = h_blk_at[b]; int frames = h_blk_at[b + 1] - h_blk_at[b];
+        bool playing = h_play[at];
+        double tempo = tempo_of(h, h_pos[at]);
+        if (was_playing && !playing) strum_forget(&st);
+        was_playing = playing;
+        double start = clock_block(&ck, (uint32_t)frames, tempo, playing, h_pos[at]);
+        int nin = 0;
+        while (ei < ne && e[ei].t < at + frames) {
+            strum_in *x = &in[nin++]; memset(x, 0, sizeof *x);
+            x->time = (uint32_t)(e[ei].t - at); x->type = (uint8_t)e[ei].type; x->key = (int16_t)e[ei].key; x->vel = .8f;
+            ei++;
+        }
+        int no = strum_block(&st, start, clock_samples_per_beat(&ck), ck.tempo, (uint32_t)frames, in, nin, out, 4096);
+        for (int k = 0; k < no && g_nrec < 8192; ++k) {
+            rec *r = &g_rec[g_nrec++];
+            r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel;
+        }
+    }
+}
+static int chord_hev(hev *e, long long on, long long off)
+{
+    int n = 0;
+    for (int i = 0; i < 5; ++i) e[n++] = (hev){ on, STRUM_IN_NOTE_ON, CH5[i] };
+    for (int i = 0; i < 5; ++i) e[n++] = (hev){ off, STRUM_IN_NOTE_OFF, CH5[i] };
+    return n;
+}
+/* Начала ударов: аккорд из 5 струн, каждый удар играет все пять — каждая пятая note-on открывает удар.
+ * Вниз открывает низкая струна 48, вверх — верхняя 64. */
+static int strokes(long long *t, int *dir, int cap)
+{
+    int n = 0, k = 0;
+    for (int i = 0; i < g_nrec && n < cap; ++i) {
+        if (!g_rec[i].on) continue;
+        if (k++ % 5 == 0) { t[n] = g_rec[i].t; dir[n] = g_rec[i].key == 48 ? STRUM_DOWN : STRUM_UP; n++; }
+    }
+    return n;
+}
+
+/* 8: ступени и рампа темпа под длинным аккордом: удары на долях сетки транспорта */
+static void test8_one(const char *what, const tseg *seg, int nseg, double end_beat, bool edge, const int *blocks, int nb)
+{
+    static hostsc h; memset(&h, 0, sizeof h);
+    h.seg = seg; h.nseg = nseg; h.edge = edge; h.blocks = blocks; h.nblocks = nb;
+    h.stop_from = h.stop_to = -1; h.jump_at = -1;
+    h.total = HMAX - 1;
+    host_build(&h);
+    long long off = host_sample(end_beat);
+    h.total = off + 48000; host_build(&h);
+    hev e[16]; int ne = chord_hev(e, 0, off);
+    run_host(&h, e, ne, 2);                       /* 1/4: вниз каждую долю, вверх на половине */
+    long long t[256]; int dir[256];
+    int ns = strokes(t, dir, 256), bad = 0;
+    int want = (int)(end_beat * 2 + 0.5);
+    CHECK(ns == want, "%s: ударов %d, ждали %d", what, ns, want);
+    for (int k = 0; k < ns && k < want; ++k) {
+        long long ideal = host_sample(k * 0.5);
+        /* допуск: 1 сэмпл; блок, в котором меняется темп, — его длина */
+        int blk = 0; while (blk + 1 < h_blk_n && h_blk_at[blk + 1] <= ideal) ++blk;
+        int tol = 1;
+        for (int i = 1; i < nseg; ++i)
+            if (seg[i].from != seg[i - 1].to && seg[i].beat > h_pos[h_blk_at[blk]] && seg[i].beat <= h_pos[h_blk_at[blk + 1] - 1])
+                tol = h_blk_at[blk + 1] - h_blk_at[blk];
+        int d = (k % 2) ? STRUM_UP : STRUM_DOWN;
+        if (llabs(t[k] - ideal) > tol || dir[k] != d) {
+            if (bad++ < 5) printf("  %s: удар %d (%.2f) в %lld, ждали %lld ±%d\n", what, k, k * .5, t[k], ideal, tol);
+        }
+    }
+    CHECK(bad == 0, "%s: %d ударов не на долях сетки", what, bad);
+    check_pairs(what);
+}
+static void test8(void)
+{
+    printf("сц.8 ступени и рампа темпа\n");
+    static const int b256[] = { 256 }, bvar[] = { 100, 1, 512, 33, 256, 7 };
+    /* ступень 120 → 60 между ударом вверх и вниз (2.75), потом 60 → 140 и 140 → 75 не на сетке */
+    static const tseg steps[] = { { 0, 120, 120 }, { 2.75, 60, 60 }, { 5.3, 140, 140 }, { 7.61, 75, 75 } };
+    /* рампа 60 → 140 за 8 долей */
+    static const tseg ramp[] = { { 0, 60, 60 }, { 1, 60, 140 }, { 9, 140, 140 } };
+    test8_one("сц.8 ступени, темп в блоке", steps, 4, 10, false, b256, 1);
+    test8_one("сц.8 ступени, темп на границе", steps, 4, 10, true, b256, 1);
+    test8_one("сц.8 ступени, разные блоки", steps, 4, 10, false, bvar, 6);
+    test8_one("сц.8 рампа, темп в блоке", ramp, 3, 10, false, b256, 1);
+    test8_one("сц.8 рампа, разные блоки", ramp, 3, 10, true, bvar, 6);
+}
+
+/* 9: луп назад, стоп, старт с середины, перескок вперёд — часы не прыгают: удары идут ровно по темпу */
+static void test9_one(const char *what, hostsc *h, long long on, long long off, bool expect_forget)
+{
+    static const int b256[] = { 256 };
+    h->seg = (const tseg[]){ { 0, 120, 120 } }; h->nseg = 1; h->blocks = b256; h->nblocks = 1;
+    h->total = off + 48000;
+    host_build(h);
+    hev e[16]; int ne = chord_hev(e, on, off);
+    run_host(h, e, ne, 2);
+    long long t[256]; int dir[256];
+    int ns = strokes(t, dir, 256), bad = 0;
+    long long step = 12000;                   /* полдоли при 120 */
+    int want = (int)((off - on + step - 1) / step);
+    if (!expect_forget) {
+        CHECK(ns == want, "%s: ударов %d, ждали %d", what, ns, want);
+        for (int k = 0; k < ns; ++k)
+            if (llabs(t[k] - (on + k * step)) > 1 || dir[k] != ((k % 2) ? STRUM_UP : STRUM_DOWN))
+                if (bad++ < 5) printf("  %s: удар %d в %lld, ждали %lld\n", what, k, t[k], on + k * step);
+        CHECK(bad == 0, "%s: %d ударов не по темпу", what, bad);
+    } else {
+        /* стоп гасит и забывает аккорд: после стопа ударов нет */
+        for (int k = 0; k < ns; ++k) if (t[k] >= h->stop_from + 256) bad++;
+        CHECK(bad == 0, "%s: %d ударов после стопа", what, bad);
+        CHECK(ns > 0, "%s: до стопа ударов нет", what);
+    }
+    check_pairs(what);
+}
+static void test9(void)
+{
+    printf("сц.9 луп, стоп, старт с середины, перескок вперёд\n");
+    static hostsc h;
+    /* луп 2-4 с сэмпла 0: аккорд держится 6 кругов */
+    memset(&h, 0, sizeof h); h.stop_from = h.stop_to = -1; h.jump_at = -1;
+    h.loop_s = 2; h.loop_e = 4;
+    test9_one("сц.9 луп назад", &h, 1000, 1000 + 12 * 24000 + 5000, false);
+    /* транспорт стоит всё время: темп по транспорту, позиции нет */
+    memset(&h, 0, sizeof h); h.stop_from = 0; h.stop_to = HMAX; h.jump_at = -1;
+    test9_one("сц.9 транспорт стоит", &h, 777, 777 + 6 * 24000, false);
+    /* аккорд нажат при стопе, транспорт стартует с середины такта (2.37) и играет дальше */
+    memset(&h, 0, sizeof h); h.stop_from = 0; h.stop_to = 30000; h.start_pos = 2.37; h.jump_at = -1;
+    test9_one("сц.9 старт с середины", &h, 500, 500 + 8 * 24000, false);
+    /* перескок вперёд посреди игры: 2.6 → 13.3 */
+    memset(&h, 0, sizeof h); h.stop_from = h.stop_to = -1; h.jump_at = 62400; h.jump_to = 13.3;
+    test9_one("сц.9 перескок вперёд", &h, 300, 300 + 8 * 24000, false);
+    /* стоп посреди игры: forget, после стопа тихо */
+    memset(&h, 0, sizeof h); h.stop_from = 60000; h.stop_to = HMAX; h.jump_at = -1;
+    test9_one("сц.9 стоп", &h, 0, 4 * 24000, true);
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
     test1(0); test1(10);
     test2(0, 0); test2(0, 1); test2(10, 0); test2(10, 1);
     test3(1); test3(0);
-    test4(); test5(); test6(); test7(); test10(); test11(); test12(); test13();
+    test4(); test5(); test6(); test7(); test8(); test9(); test10(); test11(); test12(); test13();
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
     if (g_fail) printf("ошибок: %d\n", g_fail);
     return g_fail ? 1 : 0;

@@ -19,23 +19,9 @@ target_compile_options(clap-wrapper-compile-options INTERFACE -Wno-error -Wno-de
 # Без зависимостей от DLL рантайма MinGW (libgcc, libstdc++, winpthread)
 set(STRUM_STATIC_LINK -static -static-libgcc -static-libstdc++)
 
-# ---------- STRUM Probe ----------
-set(PROBE_SRC src/probe/probe.c)
-
-add_library(strum_probe_clap MODULE ${PROBE_SRC})
-target_link_libraries(strum_probe_clap PRIVATE clap)
-target_link_options(strum_probe_clap PRIVATE ${STRUM_STATIC_LINK})
-set_target_properties(strum_probe_clap PROPERTIES OUTPUT_NAME "STRUM Probe" PREFIX "" SUFFIX ".clap")
-
-add_library(strum_probe_vst3 MODULE ${PROBE_SRC})
-target_link_libraries(strum_probe_vst3 PRIVATE clap)
-target_add_vst3_wrapper(TARGET strum_probe_vst3 OUTPUT_NAME "STRUM Probe")
-target_link_options(strum_probe_vst3 PRIVATE ${STRUM_STATIC_LINK})
-set_target_properties(strum_probe_vst3 PROPERTIES PREFIX "")
-
 # ---------- STRUM ----------
 set(STRUM_CORE_SRC src/params.c src/curve.c src/chord.c src/voices.c src/strum.c src/clock.c src/state.c)
-set(STRUM_SRC ${STRUM_CORE_SRC} src/plugin.c)
+set(STRUM_SRC ${STRUM_CORE_SRC} src/plugin.c src/hostlog.c)
 
 add_library(strum_clap MODULE ${STRUM_SRC})
 target_link_libraries(strum_clap PRIVATE clap)

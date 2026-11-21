@@ -10,6 +10,8 @@
 (tools/live_scenario.py). Ожидаемое считает своя короткая копия поведения STRUM на Python (независимо от
 кода плагина): удары вниз и вверх, кривые, велосити, Gate, повтор высоты, Release Stops, смена аккорда.
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
+Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
+допуск — один блок Live (--block, сэмплов), если ступень была за блок до ноты или раньше её на этом блоке.
 """
 import gzip, math, os, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
@@ -27,6 +29,9 @@ VERBOSE = '-v' in args
 SR = 48000.0
 if '--sr' in args:
     SR = float(args[args.index('--sr') + 1]); del args[args.index('--sr'):args.index('--sr') + 2]
+BLOCK = 512
+if '--block' in args:
+    BLOCK = int(args[args.index('--block') + 1]); del args[args.index('--block'):args.index('--block') + 2]
 args = [a for a in args if a != '-v']
 path = args[0] if args else os.path.join(REPO, 'live', 'STRUM Test Project', 'STRUM Test.als')
 TOL_SAMPLES = 2
@@ -128,7 +133,7 @@ def simulate(quant=None):
                     held[:] = [h for h in held if h[0] != key]; held.append((key, order[0])); order[0] += 1
                     if not st['running'] and st['win'] is None:
                         st['g0'] = t
-                        st['win'] = t + F(params[11]) / 1000 * S.TEMPO / 60
+                        st['win'] = t + F(params[11]) / 1000 * S.tempo_at(t) / 60
                 else:
                     held[:] = [h for h in held if h[0] != key]
                     if not held:
@@ -202,8 +207,19 @@ def main():
     else:
         exp = simulate()                                  # против идеальных долей клипа
         tol_samples = TOL_SAMPLES
-    tol = (tol_samples + 1e-6) / spb
-    print(f'ожидается нот: {len(exp)}, записано: {len(rec)}  (частота {SR:.0f}, допуск {tol_samples} сэмпла)')
+    steps = [float(t) for t in S.tempo_steps()]
+
+    def spb_at(t):
+        return spb if PLUGIN else SR * 60 / float(S.tempo_at(F(t)))
+
+    def tol_at(t):
+        s_ = spb_at(t)
+        if not PLUGIN and any(t - BLOCK / s_ - 1e-9 <= st <= t + 1e-9 for st in steps):
+            return (BLOCK + tol_samples + 1e-6) / s_
+        return (tol_samples + 1e-6) / s_
+    tol = tol_at(0)
+    print(f'ожидается нот: {len(exp)}, записано: {len(rec)}  (частота {SR:.0f}, допуск {tol_samples} сэмпла, '
+          f'у ступени темпа — блок {BLOCK})')
     if not rec:
         print('на «Запись выхода» ничего не записано'); return 1
     r0 = rec[0][0]
@@ -214,7 +230,7 @@ def main():
     for on, key, vel, off in exp:
         best = None
         for i, (t, k, d, v) in enumerate(rec):
-            if not used[i] and k == key and abs(t - on) <= tol and (best is None or abs(t - on) < abs(rec[best][0] - on)):
+            if not used[i] and k == key and abs(t - on) <= tol_at(on) and (best is None or abs(t - on) < abs(rec[best][0] - on)):
                 best = i
         b = int(on // 4) + 1
         if best is None:
@@ -223,15 +239,15 @@ def main():
         used[best] = True
         t, k, d, v = rec[best]
         err_on, err_off = abs(t - on), abs(t + d - off)
-        worst = max(worst, err_on, err_off)
+        worst = max(worst, err_on * spb_at(on), err_off * spb_at(off))
         probs = []
-        if err_off > tol: probs.append(f'длина {d:.4f}, ждали {off - on:.4f}')
+        if err_off > tol_at(off): probs.append(f'длина {d:.4f}, ждали {off - on:.4f}')
         if int(round(v)) != vel: probs.append(f'велосити {v:.0f}, ждали {vel}')
         if probs:
             bad_by_bar.setdefault(b, []).append(f'нота {key} на {on % 4 + 1:.4f}: ' + ', '.join(probs))
         if VERBOSE:
             print(f'  такт {b:2d} доля {on % 4 + 1:7.4f} key {key:3d} vel {vel:3d}: '
-                  f'{(t - on) * spb:+.2f} / {(t + d - off) * spb:+.2f} сэмпла')
+                  f'{(t - on) * spb_at(on):+.2f} / {(t + d - off) * spb_at(off):+.2f} сэмпла')
     extra = [rec[i] for i in range(len(rec)) if not used[i]]
     for t, k, d, v in extra:
         bad_by_bar.setdefault(int(t // 4) + 1, []).append(f'лишняя нота {k} на {t % 4 + 1:.4f} (длина {d:.4f})')
@@ -245,7 +261,7 @@ def main():
             for line in bad_by_bar[b][:12]: print('    ' + line)
         elif n:
             print(f'такт {b:2d}: {n:3d} нот — ok')
-    print(f'худшее отклонение: {worst * spb:.2f} сэмпла')
+    print(f'худшее отклонение: {worst:.2f} сэмпла')
     total = sum(len(v) for v in bad_by_bar.values())
     print('ИТОГ:', 'всё совпало' if total == 0 else f'расхождений {total}')
     return 0 if total == 0 else 1

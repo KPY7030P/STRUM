@@ -216,6 +216,21 @@ def automate_steps(envs_parent, pointee, initial, steps):
     ET.SubElement(tv, 'TimeAndValueTransforms')
 
 
+def automate_points(envs_parent, pointee, points):
+    """Лента по точкам (момент, значение): между точками линейно, две точки в одном моменте — ступень."""
+    envs = envs_parent.find('AutomationEnvelopes/Envelopes')
+    env = ET.SubElement(envs, 'AutomationEnvelope', Id=str(len(envs)))
+    ET.SubElement(ET.SubElement(env, 'EnvelopeTarget'), 'PointeeId', Value=str(pointee))
+    auto = ET.SubElement(env, 'Automation')
+    ev = ET.SubElement(auto, 'Events')
+    ET.SubElement(ev, 'FloatEvent', Id='0', Time='-63072000', Value=repr(float(points[0][1])))
+    for n, (time, value) in enumerate(points, 1):
+        ET.SubElement(ev, 'FloatEvent', Id=str(n), Time=repr(float(time)), Value=repr(float(value)))
+    tv = ET.SubElement(auto, 'AutomationTransformViewState')
+    ET.SubElement(tv, 'IsTransformPending', Value='false')
+    ET.SubElement(tv, 'TimeAndValueTransforms')
+
+
 tid = max(int(t.get('Id')) for t in all_tracks) + 1
 
 # ---------- дорожка 1: плагин ----------
@@ -298,10 +313,19 @@ for pid, pts in S.LANES.items():
         initial, pts = pts[0][1], pts[1:]
     automate_steps(plug_t, targets[pid], S.normalized(pid, initial), [(float(t), S.normalized(pid, v)) for t, v in pts])
 
-# Темп постоянный: 70 BPM на тактах 1-24 (тест 1 спецификации)
+# Темп: 70 BPM на тактах 1-24 (тест 1 спецификации), дальше — лента темпа по S.TEMPO_POINTS (этап 2)
 main = ls.find('MainTrack')
 for c in list(main.find('AutomationEnvelopes/Envelopes')): main.find('AutomationEnvelopes/Envelopes').remove(c)
-main.find('DeviceChain/Mixer/Tempo/Manual').set('Value', str(S.TEMPO))
+tempo = main.find('DeviceChain/Mixer/Tempo')
+tempo.find('Manual').set('Value', str(S.TEMPO))
+automate_points(main, tempo.find('AutomationTarget').get('Id'), S.TEMPO_POINTS)
+
+# Луп-скобка (этап 2): включена; Play с такта 1 доходит до её конца и дальше крутит её
+tr = ls.find('Transport')
+tr.find('LoopOn').set('Value', 'true')
+tr.find('LoopStart').set('Value', repr(float(S.LOOP[0])))
+tr.find('LoopLength').set('Value', repr(float(S.LOOP[1] - S.LOOP[0])))
+tr.find('CurrentTime').set('Value', '0')
 
 # Локаторы и сцены демо не нужны
 for c in list(ls.find('Locators/Locators')): ls.find('Locators/Locators').remove(c)
@@ -331,9 +355,9 @@ GUIDE_RU = f'''Единственный тестовый проект для п�
 Если в MIDI From не стоит {PLUGIN_NAME}: выбрать вручную (оба поля «{PLUGIN_NAME}»), сохранить, сказать Claude.
 
 Панель устройства STRUM (стрелка в заголовке устройства) сразу показывает 12 параметров, без Configure.
-Ленты автоматизации STRUM на дорожке 1: Strum Division, Release Stops, Gate, Strum Curve Dn.
+Ленты автоматизации STRUM на дорожке 1: Strum Division, Release Stops, Gate, Strum Curve Dn. Лента темпа — на Main.
 
-Таймлайн (Arrangement, Tab), темп 70, Play с 1-го такта (этап 1, такты 1-24):
+Таймлайн (Arrangement, Tab), Play с 1-го такта. Этап 1, такты 1-24, темп 70:
   такты 1-2    аккорд из 5 нот на такт, 1/2: вниз 1.1, вверх 1.2, вниз 1.3, вверх 1.4; на 2.1 повтора нет
   такты 3-4    5 нот -> 1 нота -> 5 нот легато, 1/4: каждый удар — ровно свои ноты, без задержки
   такт 5       аккорд длиной 1/16, Release Stops вкл: только первые струны, удара вверх нет
@@ -345,10 +369,20 @@ GUIDE_RU = f'''Единственный тестовый проект для п�
   такты 19-20  3 ноты, верхняя отпущена на 19.3, 1/4: дальше бой без верхней ноты
   такты 21-22  5 нот, 1/2, Curve Dn ступенями -100, 0, 50, 100 по полтакта: меняется разнос струн удара вниз
   такты 23-24  5 нот, 1/4 -> 1/8 на 23.3: с 23.3 удары вдвое чаще
-Объективная проверка (главная): встать на такт 1, нажать запись (F9), доиграть до такта 27, Stop,
-сохранить (Ctrl+S) и сказать Claude — он сверит записанные ноты со своей копией формул
+Этап 2, такты 25-48 (темп меняет лента темпа на дорожке Main):
+  такт 25      тишина; с 25.1 темп 120
+  такты 26-29  5 нот, 1/4; на 28.2.75 темп 120 -> 60 посреди боя: удары остаются на долях, просто реже
+  такт 30      тишина
+  такты 31-36  5 нот, 1/8; темп плавно 60 -> 140 с 31.1 до 35.1: бой ускоряется вместе с темпом
+  такт 37      тишина
+  такты 38-41  5 нот, 1/8T, Gate 0.5; темп ступенями 140 -> 100 -> 75 -> 133
+  такты 42-44  тишина; с 43.1 темп 120
+  такты 45-48  ЛУП-СКОБКА (включена): аккорд C (Gate 4 в такте 45), легато в G на 47.1, отпущен на 48.3;
+               каждый круг звучит одинаково, на стыке круга нет лишних и пропавших ударов
+Объективная проверка (главная): встать на такт 1, нажать запись (F9), Play; дать лупу 45-48 прокрутиться
+2 раза, Stop, сохранить (Ctrl+S) и сказать Claude — он сверит записанные ноты со своей копией формул
 (python tools/check_live_recording.py).
-Чек-лист этапа: docs/owner-check-1.md.
+Чек-листы: docs/owner-check-1.md (такты 1-24), docs/owner-check-2.md (такты 25-48).
 '''
 with open(os.path.join(OUT_DIR, 'КАК ПОЛЬЗОВАТЬСЯ.txt'), 'w', encoding='utf-8', newline=chr(10)) as f:
     f.write(GUIDE_RU)

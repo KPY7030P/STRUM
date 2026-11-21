@@ -9,6 +9,7 @@
 #include "strum.h"
 #include "clock.h"
 #include "state.h"
+#include "hostlog.h"
 
 #ifndef STRUM_VERSION
 #define STRUM_VERSION "0.0.0"
@@ -27,9 +28,13 @@ typedef struct {
     strum                      core;               /* дальше — только аудиопоток */
     strum_clock                clock;
     bool                       was_playing;
+    hostlog                   *log;                /* журнал хоста (флаг-файл), иначе NULL */
     strum_in                   in[MAX_IN];
     strum_out                  out[MAX_OUT];
     clap_event_midi_t          thru[MAX_THRU];     /* CLAP-сборка: прочие MIDI-сообщения насквозь */
+#ifdef STRUM_VST3
+    clap_event_note_t          ends[MAX_IN];       /* входные note-off блока → NOTE_END для обёртки */
+#endif
     uint8_t                    state_buf[STATE_CAP];
 } plug;
 
@@ -64,24 +69,51 @@ static bool s_init(const clap_plugin_t *pl)
 {
     plug *p = pl->plugin_data;
     p->host_params = p->host->get_extension(p->host, CLAP_EXT_PARAMS);
+    p->log = hostlog_open(p);
+    hostlog_main(p->log, "init", 0, 0, 0);
     return true;
 }
-static void s_destroy(const clap_plugin_t *pl) { free(pl->plugin_data); }
+static void s_destroy(const clap_plugin_t *pl)
+{
+    plug *p = pl->plugin_data;
+    hostlog_close(p->log);
+    free(p);
+}
 
 static bool s_activate(const clap_plugin_t *pl, double sr, uint32_t minf, uint32_t maxf)
 {
     (void)minf; (void)maxf;
     plug *p = pl->plugin_data;
+    hostlog_main(p->log, "activate", sr, minf, maxf);
     clock_reset(&p->clock, sr);
     p->was_playing = false;
     return true;
 }
 /* Деактивация, остановка, reset: ядро забывает план и аккорд; звучащие ноты получат note-off на сэмпле 0
  * первого process после повторного запуска (вне process события вывести нельзя). */
-static void s_deactivate(const clap_plugin_t *pl)       { strum_forget(&((plug *)pl->plugin_data)->core); }
-static bool s_start_processing(const clap_plugin_t *pl) { (void)pl; return true; }
-static void s_stop_processing(const clap_plugin_t *pl)  { strum_forget(&((plug *)pl->plugin_data)->core); }
-static void s_reset(const clap_plugin_t *pl)            { strum_forget(&((plug *)pl->plugin_data)->core); }
+static void s_deactivate(const clap_plugin_t *pl)
+{
+    plug *p = pl->plugin_data;
+    hostlog_main(p->log, "deactivate", 0, 0, 0);
+    strum_forget(&p->core);
+}
+static bool s_start_processing(const clap_plugin_t *pl)
+{
+    hostlog_audio(((plug *)pl->plugin_data)->log, "start_processing");
+    return true;
+}
+static void s_stop_processing(const clap_plugin_t *pl)
+{
+    plug *p = pl->plugin_data;
+    hostlog_audio(p->log, "stop_processing");
+    strum_forget(&p->core);
+}
+static void s_reset(const clap_plugin_t *pl)
+{
+    plug *p = pl->plugin_data;
+    hostlog_audio(p->log, "reset");
+    strum_forget(&p->core);
+}
 
 /* ---------- process ---------- */
 
@@ -118,6 +150,33 @@ static void push_note_out(const clap_process_t *pr, const strum_out *o)
     pr->out_events->try_push(pr->out_events, &ev.header);
 }
 
+static void log_block(plug *p, const clap_process_t *pr, double start, int nin, int nout)
+{
+    const clap_event_transport_t *tr = pr->transport;
+    hostlog_block b;
+    memset(&b, 0, sizeof b);
+    b.frames = pr->frames_count;
+    b.flags = tr ? tr->flags : 0xffffffffu;           /* ffffffff — транспорта нет (NULL) */
+    if (tr) {
+        b.pos = (double)tr->song_pos_beats / CLAP_BEATTIME_FACTOR; b.tempo = tr->tempo;
+        b.bar = (double)tr->bar_start / CLAP_BEATTIME_FACTOR;
+        b.loop_s = (double)tr->loop_start_beats / CLAP_BEATTIME_FACTOR;
+        b.loop_e = (double)tr->loop_end_beats / CLAP_BEATTIME_FACTOR;
+    }
+    b.steady = pr->steady_time;
+    b.clock = start; b.delta = p->clock.last_delta; b.expected = p->clock.last_expected; b.jump = p->clock.last_jump;
+    b.nin = nin; b.nout = nout;
+    bool ask = hostlog_block_rec(p->log, &b);
+    for (int i = 0; i < nin; ++i)
+        if (p->in[i].type != STRUM_IN_PARAM)
+            hostlog_event(p->log, 'I', p->in[i].time, p->in[i].type == STRUM_IN_NOTE_ON, p->in[i].ch, p->in[i].key, p->in[i].vel);
+        else
+            hostlog_event(p->log, 'P', p->in[i].time, true, p->in[i].param + 1, 0, p->in[i].value);
+    for (int i = 0; i < nout; ++i)
+        hostlog_event(p->log, 'O', p->out[i].time, p->out[i].on, p->out[i].ch, p->out[i].key, p->out[i].vel);
+    if (ask && p->host->request_callback) p->host->request_callback(p->host);
+}
+
 static clap_process_status s_process(const clap_plugin_t *pl, const clap_process_t *pr)
 {
     plug *p = pl->plugin_data;
@@ -131,7 +190,7 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
         }
     }
 
-    if (frames == 0) return CLAP_PROCESS_CONTINUE;
+    if (frames == 0) { hostlog_audio(p->log, "process 0 frames"); return CLAP_PROCESS_CONTINUE; }
 
     /* транспорт: темп и позиция на начало блока */
     double tempo = 0, pos = 0;
@@ -150,7 +209,7 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
     for (int i = 0; i < STRUM_NPARAMS; ++i) p->core.params.v[i] = pv_get(p, i);
 
     /* входные события */
-    int nin = 0, nthru = 0;
+    int nin = 0, nthru = 0, nend = 0;
     const uint32_t nev = pr->in_events->size(pr->in_events);
     for (uint32_t i = 0; i < nev; ++i) {
         const clap_event_header_t *h = pr->in_events->get(pr->in_events, i);
@@ -164,6 +223,9 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
         case CLAP_EVENT_NOTE_OFF: {
             const clap_event_note_t *n = (const void *)h;
             push_note_in(p, &nin, h->time, false, n->channel, n->key, 0);
+#ifdef STRUM_VST3
+            if (nend < MAX_IN) p->ends[nend++] = *n;
+#endif
             break;
         }
         case CLAP_EVENT_PARAM_VALUE:
@@ -184,6 +246,7 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
     double start = clock_block(&p->clock, frames, tempo, has_pos, pos);
     int nout = strum_block(&p->core, start, clock_samples_per_beat(&p->clock), p->clock.tempo, frames,
                            p->in, nin, p->out, MAX_OUT);
+    if (p->log) log_block(p, pr, start, nin, nout);
 
     /* выход: ноты ядра и MIDI насквозь, по времени (оба списка уже упорядочены) */
     int a = 0, b = 0;
@@ -196,6 +259,18 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
             pr->out_events->try_push(pr->out_events, &m.header);
         }
     }
+#ifdef STRUM_VST3
+    /* clap-wrapper заносит каждую входную ноту в таблицу _activeNotes и освобождает строку только по NOTE_END
+     * с выхода (W/detail/vst3/process.cpp, addToActiveNotes / removeFromActiveNotes): без этого таблица растёт
+     * до деактивации. NOTE_END обёртка съедает, в Live он не уходит (DECISIONS, этап 2). */
+    for (int i = 0; i < nend; ++i) {
+        clap_event_note_t e = p->ends[i];
+        e.header.type = CLAP_EVENT_NOTE_END; e.header.flags = 0;
+        pr->out_events->try_push(pr->out_events, &e.header);
+    }
+#else
+    (void)nend;
+#endif
     return CLAP_PROCESS_CONTINUE;
 }
 
@@ -340,7 +415,7 @@ static const void *s_get_extension(const clap_plugin_t *pl, const char *id)
     if (!strcmp(id, CLAP_EXT_STATE))       return &k_state;
     return NULL;
 }
-static void s_on_main_thread(const clap_plugin_t *pl) { (void)pl; }
+static void s_on_main_thread(const clap_plugin_t *pl) { hostlog_flush(((plug *)pl->plugin_data)->log); }
 
 static const clap_plugin_t *s_create(const clap_host_t *host)
 {
