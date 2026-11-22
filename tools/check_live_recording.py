@@ -22,7 +22,7 @@ Voice Input).
 Live обрезает дубль по концу лупа: нота, звучащая через стык, в дубле кончается на конце лупа — это не ошибка.
 Humanize случаен: при Hum T / Hum V нота должна лечь в ±Hum T % окна удара от своего места и ±Hum V по силе (1..127), длина —
 Gate от её настоящего начала; точных моментов humanize разбор не проверяет.
-CC и колесо (этап 12, live_scenario.CC_ENVS): огибающие клипа записи (ControllerTargets.0 — колесо, .2+n — CC n).
+CC и колесо (этап 12, live_scenario.CC_ENVS): огибающие клипа записи (ControllerTargets.0 — колесо, .1 — aftertouch, .2+n — CC n).
 Ступень — запись должна сменить значение на то же в тот же момент (допуск как у нот); рампа — каждое записанное
 значение внутри неё лежит на линии с допуском в блок по времени и ±1 по значению; чужих контроллеров нет.
 """
@@ -304,7 +304,7 @@ def cc_of(track):
     ctrl = {}
     for c in mc:
         i = int(c.tag.split('.')[1])
-        if i != 1: ctrl[c.get('Id')] = 'pb' if i == 0 else i - 2
+        ctrl[c.get('Id')] = 'pb' if i == 0 else 'at' if i == 1 else i - 2
     out = {}
     ev = track.find('DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events')
     for clip in ev.iter('MidiClip'):
@@ -359,6 +359,9 @@ def check_cc(rec, tol_at, spb_at, bars):
                 d = BLOCK / spb_at(ta)
                 inside = [(t, v) for t, v in got if ta + 1e-6 < t < tb - 1e-6]
                 if not inside: lines.append(f'рампа {ta:.3f}-{tb:.3f}: ни одного значения')
+                end = [v for t, v in got if t <= tb + tol_at(tb)]     # к концу рампы значение дошло до vb
+                if not end or abs(end[-1] - vb) > 1:
+                    lines.append(f'рампа {ta:.3f}-{tb:.3f}: к концу {end[-1] if end else "—"}, ждали {vb:g}')
                 for t, v in inside:
                     a, b = float(S.cc_value(pts, F(max(ta, t - d)))), float(S.cc_value(pts, F(min(tb, t + d))))
                     if not min(a, b) - 1 <= v <= max(a, b) + 1:
