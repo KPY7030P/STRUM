@@ -13,8 +13,28 @@ void strum_init(strum *s)
     s->rng = STRUM_RNG_SEED;
 }
 
+/* ---------- записи ударов для окна (этап 11) ---------- */
+
+static strum_hit *hit_new(strum *s, int kind)
+{
+    if (s->nhit >= STRUM_MAX_HITS) return NULL;          /* вызывающий не забирал: окно обойдётся */
+    strum_hit *h = &s->hit[s->nhit++];
+    memset(h, 0, sizeof *h);
+    h->kind = (uint8_t)kind;
+    return h;
+}
+
+/* Несыгранные струны текущего удара отменены в сэмпле at. */
+static void hit_cancel(strum *s, double at)
+{
+    if (s->npend == 0 || s->pend_id == 0) return;
+    strum_hit *h = hit_new(s, STRUM_HIT_CANCEL);
+    if (h) { h->id = s->pend_id; h->cancel = at; }
+}
+
 void strum_forget(strum *s)
 {
+    hit_cancel(s, s->samples);                          /* вне блока: отмена с начала следующего */
     chord_clear(&s->chord);
     s->win_open = false;
     s->running = false;
@@ -31,6 +51,8 @@ static double sample_of(const strum *s, double beat)
     double x = ceil((beat - s->blk_beat) * s->blk_spb);
     return x < 0 ? 0 : x;
 }
+/* Тот же сэмпл по счётчику ядра (запись удара: струна загорается в сэмпл своего note-on). */
+static double abs_sample(const strum *s, double beat) { return s->blk_sample + sample_of(s, beat); }
 
 static void emit(void *ctx, double beat, bool on, int ch, int key, float vel)
 {
@@ -86,7 +108,24 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     s->next_grid = next;
     s->next_beat = next + swing_shift(s, no + adv, step);
     s->next_step = no + adv;
-    if (sp->type == STRUM_STEP_REST) return;
+    if (sp->type != STRUM_STEP_REST) hit_cancel(s, abs_sample(s, beat));   /* недоигранное прошлого удара */
+    strum_hit *h = hit_new(s, STRUM_HIT_STROKE);
+    ++s->hit_id;                                        /* номер идёт, даже если запись не влезла */
+    if (h) {
+        const strum_pattern *pt = &s->bank->slot[(int)param(s, STRUM_I_SLOT)];
+        h->id = s->hit_id;
+        h->slot = (uint8_t)param(s, STRUM_I_SLOT);
+        h->step = (uint8_t)(sp - pt->step);
+        h->type = (uint8_t)sp->type;
+        h->n = (uint8_t)n;
+        for (int k = 0; k < n; ++k) h->key[k] = (uint8_t)(held[k].key & 127);
+        h->sr = (float)(s->blk_spb * s->tempo / 60.0);
+        h->start = abs_sample(s, beat);
+        h->len = abs_sample(s, s->next_beat) - h->start;
+        h->half = step * s->blk_spb;
+        h->end = h->start;
+    }
+    if (sp->type == STRUM_STEP_REST) return;           /* пауза: недоигранное прошлого удара доигрывается */
     /* мс → доли по темпу на старте удара; последняя струна — не дальше 0.95 от настоящего времени до старта
      * следующего удара (с оттяжкой swing) */
     float held_vel[STRUM_CHORD_NOTES];
@@ -96,14 +135,28 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     int m = strum_step_layout(sp, n, s->tempo / 60000.0, 0.95 * (s->next_beat - beat), param(s, STRUM_I_GATE) * step,
                               &feel, held_vel, str, off, vel, &gate);
     s->npend = 0;                                       /* несыгранное прошлого удара отменяется */
+    s->pend_id = s->hit_id;
     for (int k = 0; k < m; ++k) {
         if (vel[k] <= 0) continue;                      /* велосити 0 — струна не играет */
         /* план — по времени: humanize может переставить струны; при равном моменте — порядок игры */
         int i = s->npend++;
         while (i > 0 && s->pend[i - 1].beat > beat + off[k]) { s->pend[i] = s->pend[i - 1]; --i; }
         strum_pending *p = &s->pend[i];
-        const strum_held *h = &held[str[k]];
-        p->beat = beat + off[k]; p->ch = h->ch; p->key = h->key; p->vel = vel[k] / 127.0f; p->gate = gate;
+        const strum_held *hd = &held[str[k]];
+        p->beat = beat + off[k]; p->ch = hd->ch; p->key = hd->key; p->vel = vel[k] / 127.0f; p->gate = gate;
+    }
+    if (h) {                                            /* струны в порядке игры — как пойдут note-on */
+        for (int i = 0; i < s->npend; ++i) {
+            const strum_pending *p = &s->pend[i];
+            int r = 0;
+            while (r < n && !(held[r].ch == p->ch && held[r].key == p->key)) ++r;
+            h->row[i] = (uint8_t)r;
+            h->vel[i] = (uint8_t)lround(p->vel * 127.0f);
+            h->at[i] = abs_sample(s, p->beat);
+            double e = abs_sample(s, p->beat + p->gate);
+            if (e > h->end) h->end = e;
+        }
+        h->m = (uint8_t)s->npend;
     }
 }
 
@@ -191,7 +244,10 @@ static void all_released(strum *s)
 {
     s->win_open = false;
     s->running = false;
-    if (param(s, STRUM_I_RELEASE_STOPS) >= 0.5) s->npend = 0;   /* несыгранные струны отменяются */
+    if (param(s, STRUM_I_RELEASE_STOPS) >= 0.5) {      /* несыгранные струны отменяются */
+        hit_cancel(s, s->blk_sample + s->evt_x);
+        s->npend = 0;
+    }
 }
 
 /* Chord Change «заново»: бой останавливается сразу, нажатие в том же сэмпле начинает его с первого шага рисунка.
@@ -229,6 +285,7 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
     if (nin > STRUM_MAX_IN) nin = STRUM_MAX_IN;
     s->blk_beat = start_beat; s->blk_spb = samples_per_beat; s->blk_frames = frames ? frames : 1;
     if (tempo > 1.0) s->tempo = tempo;
+    s->blk_sample = s->samples;
     if (s->kill_sounding) {
         voices_all_off(&s->voices, start_beat, emit, s);
         s->kill_sounding = false;
@@ -239,6 +296,7 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
         int j = i;
         while (j < nin && (in[j].time < s->blk_frames ? in[j].time : s->blk_frames - 1) == x) ++j;
         advance(s, x);
+        s->evt_x = x;
         double beat = start_beat + x / samples_per_beat;
         for (int k = i; k < j; ++k) s->cls[k] = (uint8_t)order_class(s, &in[k]);
         for (int cls = 0; cls < 4; ++cls)
@@ -269,5 +327,6 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
         out[b] = o;
     }
     s->out = NULL;
+    s->samples += s->blk_frames;
     return s->out_n;
 }

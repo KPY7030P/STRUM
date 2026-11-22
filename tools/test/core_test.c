@@ -1,9 +1,10 @@
-/* core_test: ядро STRUM без CLAP. Сценарии 1-31 из docs/ARCHITECTURE.md («Как тестировать»).
+/* core_test: ядро STRUM без CLAP. Сценарии 1-34 из docs/ARCHITECTURE.md («Как тестировать»).
  * Ожидаемые моменты считаются своей копией формул (не через curve.c). Выход: 0 — всё прошло. */
 #include "../../src/strum.h"
 #include "../../src/clock.h"
 #include "../../src/state.h"
 #include "../../src/bankfile.h"
+#include "../../src/hitring.h"
 #include "mockup_chords.h"
 #include <math.h>
 #include <stdio.h>
@@ -35,6 +36,9 @@ typedef struct {
 } scen;
 
 static rec g_rec[8192]; static int g_nrec;
+static strum_hit g_hits[8192]; static int g_nhits;   /* записи ударов для окна за прогон (этап 11) */
+static int g_hit_runs, g_hit_bad, g_hit_ons;
+static void check_hits_run(void);
 
 static void scen_init(scen *s, double tempo, const ev *evs, int nev, double total)
 {
@@ -57,7 +61,7 @@ static int run(const scen *sc)
     strum_clock ck; clock_reset(&ck, SR);
     long long total = beat_to_sample(sc->tempo, sc->total_beats), at = 0;
     static strum_in in[256]; static strum_out out[4096];
-    g_nrec = 0;
+    g_nrec = 0; g_nhits = 0;
     int ei = 0, bi = 0;
     /* события по сэмплу; при равном сэмпле — host_order */
     int order[256]; int n = sc->nev;
@@ -96,9 +100,53 @@ static int run(const scen *sc)
             rec *r = &g_rec[g_nrec++];
             r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel;
         }
+        for (int k = 0; k < st.nhit && g_nhits < 8192; ++k) g_hits[g_nhits++] = st.hit[k];
+        if (st.nhit >= STRUM_MAX_HITS) { g_hit_bad++; printf("  записей ударов за блок %d: упёрлись в предел\n", st.nhit); }
+        st.nhit = 0;
         at += frames;
     }
+    for (int k = 0; k < st.nhit && g_nhits < 8192; ++k) g_hits[g_nhits++] = st.hit[k];   /* отмена от forget в конце */
+    st.nhit = 0;
+    check_hits_run();
     return g_nrec;
+}
+
+/* Этап 11: окно зажигает струну k удара в сэмпл at[k], ноту key[row[k]], если удар не отменён раньше (at < cancel).
+ * Каждый прогон любого сценария: такие предсказанные note-on — ровно выходные note-on (высота и порядок; сэмпл ±1). */
+typedef struct { long long t; int key; } hiton;
+static int hiton_cmp(const void *a, const void *b)
+{
+    const hiton *x = a, *y = b;
+    return x->t < y->t ? -1 : x->t > y->t ? 1 : x->key - y->key;
+}
+static void check_hits_run(void)
+{
+    static hiton want[8192], got[8192];
+    int nw = 0, ng = 0, bad = 0;
+    for (int i = 0; i < g_nhits; ++i) {
+        const strum_hit *h = &g_hits[i];
+        if (h->kind != STRUM_HIT_STROKE) continue;
+        double cancel = INFINITY;
+        for (int j = i + 1; j < g_nhits; ++j)
+            if (g_hits[j].kind == STRUM_HIT_CANCEL && g_hits[j].id == h->id && g_hits[j].cancel < cancel) cancel = g_hits[j].cancel;
+        for (int k = 0; k < h->m; ++k) {
+            if (k > 0 && h->at[k] < h->at[k - 1]) bad++;                   /* струны — в порядке игры */
+            if (h->row[k] >= h->n) { bad++; continue; }
+            if (h->at[k] >= cancel || nw >= 8192) continue;
+            want[nw].t = (long long)h->at[k]; want[nw].key = h->key[h->row[k]]; nw++;
+        }
+    }
+    for (int i = 0; i < g_nrec && ng < 8192; ++i) if (g_rec[i].on) { got[ng].t = g_rec[i].t; got[ng].key = g_rec[i].key; ng++; }
+    qsort(want, (size_t)nw, sizeof *want, hiton_cmp);
+    qsort(got, (size_t)ng, sizeof *got, hiton_cmp);
+    if (nw != ng) bad++;
+    /* сэмпл записи считается при планировании удара, note-on — в своём блоке: округление может дать ±1 сэмпл */
+    for (int i = 0; i < nw && i < ng; ++i) if (llabs(want[i].t - got[i].t) > 1 || want[i].key != got[i].key) {
+        if (bad < 3 && g_hit_bad == 0) printf("  записи ударов: ждали %d в %lld, вышло %d в %lld\n", want[i].key, want[i].t, got[i].key, got[i].t);
+        bad++;
+    }
+    g_hit_runs++; g_hit_ons += ng;
+    if (bad) { g_hit_bad++; printf("  записи ударов не совпали с выходом: прогон %d (%d из записей, %d на выходе)\n", g_hit_runs, nw, ng); }
 }
 
 /* Каждой note-on — свой note-off; нет двойных note-on и лишних note-off; нет пар нулевой длины; в конце тихо. */
@@ -1643,6 +1691,121 @@ static void test32(void)
     _wremove(path);
 }
 
+/* Сц.33 (этап 11): записи ударов для окна — поля, отмена, паузы; кольцо аудио → окно. Совпадение записей с выходом
+ * проверяет каждый прогон всех сценариев (check_hits_run). */
+static const strum_hit *hit_of(int kind, uint32_t id)
+{
+    for (int i = 0; i < g_nhits; ++i) if (g_hits[i].kind == kind && g_hits[i].id == id) return &g_hits[i];
+    return NULL;
+}
+static void test33(void)
+{
+    printf("сц.33 записи ударов для окна\n");
+    /* Release Stops: отпущен через 25 мс посреди удара вниз — отмена удара 1 в сэмпл отпускания, 2 струны не сыграны */
+    double rel = 0.025 * 70 / 60;
+    ev e[40]; int n = chord_evs(e, 0, CH5, 5, 0.0, rel, 0);
+    scen sc; scen_init(&sc, 70, e, n, 4);
+    scen_param(&sc, STRUM_P_DIVISION, 1);
+    run(&sc);
+    const strum_hit *h = hit_of(STRUM_HIT_STROKE, 1), *c = hit_of(STRUM_HIT_CANCEL, 1);
+    CHECK(h && h->step == 0 && h->type == STRUM_STEP_D && h->slot == 0 && h->n == 5 && h->m == 5, "удар 1: шаг, тип, струны");
+    if (h) {
+        int keys_ok = 1;
+        for (int k = 0; k < 5; ++k) keys_ok &= h->key[k] == CH5[k] && h->row[k] == k;
+        CHECK(keys_ok, "удар вниз: аккорд по высоте, струны снизу вверх");
+        CHECK(fabs(h->half - SR * 60 / 70) < 1e-6 && fabs(h->sr - SR) < 1e-3 && h->start == 0, "полупериод 1/2 = доля, частота, старт: %g %g %g", h->half, h->sr, h->start);
+        CHECK(fabs(h->len - SR * 60 / 70) < 1.5, "до следующего удара — доля: %g", h->len);
+    }
+    long long trel = beat_to_sample(70, rel);
+    CHECK(c && c->cancel == (double)trel, "отмена в сэмпл отпускания: %g, ждали %lld", c ? c->cancel : -1, trel);
+    int cut = 0;
+    if (h && c) for (int k = 0; k < h->m; ++k) cut += h->at[k] >= c->cancel;
+    CHECK(cut == 2, "отменены 2 струны, а не %d", cut);
+    CHECK(hit_of(STRUM_HIT_STROKE, 2) == NULL, "после отпускания ударов нет");
+    /* forget посреди удара — отмена с начала следующего блока */
+    n = chord_evs(e, 0, CH5, 5, 0.0, 4.0, 0);
+    e[n++] = (ev){ 0.03, EV_FORGET, 0, 0, 0, 0 };
+    scen_init(&sc, 70, e, n, 2);
+    scen_param(&sc, STRUM_P_DIVISION, 1);
+    run(&sc);
+    c = hit_of(STRUM_HIT_CANCEL, 1);
+    long long tf = beat_to_sample(70, 0.03) / 256 * 256;
+    CHECK(c && c->cancel == (double)tf, "forget: отмена в %g, ждали %lld", c ? c->cancel : -1, tf);
+    /* слот 2 D-DU-UDU: паузы — тоже записи (курсор идёт), без струн; номера подряд, шаги по кругу */
+    n = chord_evs(e, 0, CH5, 5, 0.0, 4.0, 0);
+    scen_init(&sc, 120, e, n, 4.2);
+    scen_param(&sc, STRUM_P_SLOT, 1);
+    run(&sc);
+    int strokes = 0, okseq = 1;
+    for (int i = 0; i < g_nhits; ++i) {
+        const strum_hit *x = &g_hits[i];
+        if (x->kind != STRUM_HIT_STROKE) continue;
+        okseq &= x->id == (uint32_t)(strokes + 1) && x->step == strokes % 8 && x->slot == 1;
+        okseq &= (x->type == STRUM_STEP_REST) == (x->m == 0);
+        okseq &= x->type == strum_factory_bank.slot[1].step[strokes % 8].type;
+        strokes++;
+    }
+    CHECK(strokes == 8 && okseq, "слот 2: 8 записей по шагам (%d), паузы без струн", strokes);
+    /* кольцо: 40 ударов — в нём последние 32; отмена доходит, пока удар в кольце */
+    static strum_hitring r;
+    hitring_init(&r);
+    static strum_hit out[STRUM_HITRING];
+    CHECK(hitring_read(&r, out) == 0, "пустое кольцо");
+    for (uint32_t id = 1; id <= 40; ++id) {
+        strum_hit x; memset(&x, 0, sizeof x);
+        x.id = id; x.kind = STRUM_HIT_STROKE; x.start = id * 100.0; x.m = 1; x.at[0] = id * 100.0 + 7;
+        hitring_put(&r, &x);
+    }
+    strum_hit cx; memset(&cx, 0, sizeof cx);
+    cx.kind = STRUM_HIT_CANCEL; cx.id = 40; cx.cancel = 4003; hitring_put(&r, &cx);
+    cx.id = 5; cx.cancel = 555; hitring_put(&r, &cx);                /* удар 5 вытеснен ударом 37 */
+    int nr = hitring_read(&r, out), okr = nr == 32;
+    for (int i = 0; i < nr; ++i) {
+        okr &= out[i].id >= 9 && out[i].id <= 40 && out[i].start == out[i].id * 100.0 && out[i].at[0] == out[i].id * 100.0 + 7;
+        okr &= out[i].id == 40 ? out[i].cancel == 4003 : isinf(out[i].cancel);
+    }
+    CHECK(okr, "кольцо: 32 последних, отмена удара 40, вытесненный удар 5 не ожил (%d)", nr);
+}
+
+/* Кольцо под двумя потоками: писатель без остановки, читатель видит только целые записи. */
+static strum_hitring g_ring2;
+static atomic_int g_ring_stop;
+static void *ring_writer(void *arg)
+{
+    (void)arg;
+    for (uint32_t id = 1; !atomic_load(&g_ring_stop); ++id) {
+        strum_hit x; memset(&x, 0, sizeof x);
+        x.id = id; x.kind = STRUM_HIT_STROKE; x.m = 6;
+        for (int k = 0; k < 6; ++k) { x.at[k] = id * 10.0 + k; x.key[k] = (uint8_t)(id + k); }
+        x.start = x.end = x.len = id;
+        hitring_put(&g_ring2, &x);
+        if (id % 3 == 0) { strum_hit c = x; c.kind = STRUM_HIT_CANCEL; c.cancel = id + 0.5; hitring_put(&g_ring2, &c); }
+    }
+    return NULL;
+}
+static void test34(void)
+{
+    printf("сц.34 кольцо ударов под двумя потоками\n");
+    hitring_init(&g_ring2);
+    atomic_store(&g_ring_stop, 0);
+    pthread_t th; pthread_create(&th, NULL, ring_writer, NULL);
+    static strum_hit out[STRUM_HITRING];
+    long torn = 0, seen = 0;
+    for (int it = 0; it < 200000; ++it) {
+        int nr = hitring_read(&g_ring2, out);
+        for (int i = 0; i < nr; ++i) {
+            const strum_hit *x = &out[i];
+            bool ok = x->start == x->id && x->end == x->id && x->len == x->id && x->m == 6;
+            for (int k = 0; k < 6; ++k) ok = ok && x->at[k] == x->id * 10.0 + k && x->key[k] == (uint8_t)(x->id + k);
+            ok = ok && (isinf(x->cancel) || (x->id % 3 == 0 && x->cancel == x->id + 0.5));
+            torn += !ok; seen++;
+        }
+    }
+    atomic_store(&g_ring_stop, 1);
+    pthread_join(th, NULL);
+    CHECK(torn == 0 && seen > 1000, "рваных записей %ld из %ld", torn, seen);
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -1654,7 +1817,9 @@ int main(void)
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
     test27(); test28(); test29(); test30(); test31(); test32();
+    test33(); test34();
     test_layout();
+    CHECK(g_hit_bad == 0 && g_hit_ons > 1000, "записи ударов = выход: %d прогонов, не совпало %d, note-on %d", g_hit_runs, g_hit_bad, g_hit_ons);
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
     if (g_fail) printf("ошибок: %d\n", g_fail);
     return g_fail ? 1 : 0;

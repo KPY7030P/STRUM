@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include "bank.h"
 #include "state.h"
+#include "hitring.h"
 
 #define STRUM_GUI_W 480      /* кадр 1x; окно = кадр × целый масштаб 1, 2, 3 */
 #define STRUM_GUI_H 240
@@ -23,6 +24,11 @@ typedef struct {
     double (*tempo)(void *ctx);                             /* темп последнего блока (до первого блока — 120) */
     void   (*resize)(void *ctx, uint32_t w, uint32_t h);    /* окно сменило размер само (DPI); может быть NULL */
     void   (*log)(void *ctx, const char *what, double a, double b, double c);   /* журнал; может быть NULL */
+    /* подсветка игры (этап 11): записи ударов (до STRUM_HITRING, порядок любой), «сейчас» в сэмплах счётчика
+     * ядра (< 0 — времени нет), держится ли аккорд. Могут быть NULL — окно не подсвечивает. */
+    int    (*hits)(void *ctx, strum_hit *out);
+    double (*now)(void *ctx);
+    bool   (*held)(void *ctx);
     strum_bank     *bank;           /* банк главного потока: окно правит его прямо */
     strum_view     *view;           /* блок VIEW */
     const unsigned *load_version;   /* растёт на каждом state.load: окно бросает протяжку удара */

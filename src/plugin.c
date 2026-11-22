@@ -11,6 +11,12 @@
 #include "state.h"
 #include "hostlog.h"
 #include "gui.h"
+#include "hitring.h"
+#include <math.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 #ifndef STRUM_VERSION
 #define STRUM_VERSION "0.0.0"
@@ -39,6 +45,12 @@ typedef struct {
     unsigned                   load_version;       /* растёт на каждом state.load (окно бросает протяжку) */
     strum_gui                 *gui;                /* окно, пока хост его держит; главный поток */
     _Atomic double             tempo_ui;           /* темп последнего блока для окна */
+    strum_hitring              hits;               /* записи ударов: аудио → окно (этап 11) */
+    _Atomic double             ui_anchor;          /* сэмпл ядра = QPC·sr + anchor; NAN — времени нет */
+    _Atomic double             ui_sr, ui_end;      /* частота; конец последнего блока по счётчику ядра */
+    atomic_int                 ui_held;            /* аккорд держится */
+    _Atomic double             test_now;           /* gui_test: «сейчас» задано (≥ 0), иначе −1 */
+    double                     anchor;             /* аудио: min(сэмпл − QPC·sr) с утечкой вверх */
     gesture                    gq[GQ_CAP];
     atomic_uint                gq_w, gq_r;         /* пишет главный / потребитель, счётчики по модулю 2^32 */
     bool                       gq_open[STRUM_NPARAMS];  /* главный: BEGIN вошёл в очередь, END обязателен */
@@ -77,6 +89,19 @@ static const clap_plugin_descriptor_t k_desc = {
     .features     = k_features,
 };
 
+/* Секунды монотонных часов (QPC: чтение без системного вызова, можно в аудиопотоке). */
+static LARGE_INTEGER g_qpf;                            /* частота QPC: ставит s_create до всех потоков */
+static double now_sec(void)
+{
+#ifdef _WIN32
+    LARGE_INTEGER c, f = g_qpf;
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / (double)f.QuadPart;
+#else
+    return 0;
+#endif
+}
+
 static double pv_get(plug *p, int i) { return atomic_load_explicit(&p->pv[i], memory_order_relaxed); }
 static void   pv_set(plug *p, int i, double v) { atomic_store_explicit(&p->pv[i], v, memory_order_relaxed); }
 
@@ -107,6 +132,8 @@ static bool s_activate(const clap_plugin_t *pl, double sr, uint32_t minf, uint32
     hostlog_main(p->log, "activate", sr, minf, maxf);
     clock_reset(&p->clock, sr);
     p->was_playing = false;
+    p->anchor = NAN;                                    /* часы окна ставит первый блок */
+    atomic_store_explicit(&p->ui_anchor, NAN, memory_order_relaxed);
     /* process ещё не идёт: жесты, накопленные неактивным плагином, хосту уже не нужны (gui-tech 4.1) */
     atomic_store_explicit(&p->gq_r, atomic_load_explicit(&p->gq_w, memory_order_acquire), memory_order_release);
     return true;
@@ -118,6 +145,8 @@ static void s_deactivate(const clap_plugin_t *pl)
     plug *p = pl->plugin_data;
     hostlog_main(p->log, "deactivate", 0, 0, 0);
     strum_forget(&p->core);
+    atomic_store_explicit(&p->ui_held, 0, memory_order_relaxed);
+    atomic_store_explicit(&p->ui_anchor, NAN, memory_order_relaxed);   /* process не идёт: подсветке времени нет */
 }
 static bool s_start_processing(const clap_plugin_t *pl)
 {
@@ -138,6 +167,23 @@ static void s_reset(const clap_plugin_t *pl)
 }
 
 /* ---------- process ---------- */
+
+/* Окну (этап 11): записи ударов в кольцо, держится ли аккорд, часы. Часы — самый «неторопливый» блок: Live зовёт
+ * process пачками (грабля 9, R5), у блоков пачки сэмпл обгоняет QPC; берётся минимум сэмпл − QPC·sr, вверх он
+ * ползёт на 10 мс за секунду звука (дрейф часов, смена буфера). */
+static void publish_ui(plug *p, double t_blk, double s_blk, uint32_t frames)
+{
+    for (int i = 0; i < p->core.nhit; ++i) hitring_put(&p->hits, &p->core.hit[i]);
+    p->core.nhit = 0;
+    atomic_store_explicit(&p->ui_held, p->core.chord.n > 0, memory_order_relaxed);
+    double sr = p->clock.sample_rate;
+    double obs = s_blk - t_blk * sr;
+    if (isnan(p->anchor) || obs < p->anchor) p->anchor = obs;
+    else p->anchor += fmin(obs - p->anchor, frames * 0.01);
+    atomic_store_explicit(&p->ui_sr, sr, memory_order_relaxed);
+    atomic_store_explicit(&p->ui_end, s_blk + frames, memory_order_relaxed);
+    atomic_store_explicit(&p->ui_anchor, p->anchor, memory_order_relaxed);
+}
 
 static void apply_param_event(plug *p, const clap_event_param_value_t *e, strum_in *in, int *nin)
 {
@@ -299,8 +345,10 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
     double start = clock_block(&p->clock, frames, tempo, has_pos, pos, bar_start, bar_len);
     p->core.grid = clock_grid(&p->clock);
     atomic_store_explicit(&p->tempo_ui, p->clock.tempo, memory_order_relaxed);
+    double t_blk = now_sec(), s_blk = p->core.samples;
     int nout = strum_block(&p->core, start, clock_samples_per_beat(&p->clock), p->clock.tempo, frames,
                            p->in, nin, p->out, MAX_OUT);
+    publish_ui(p, t_blk, s_blk, frames);
     if (p->log) log_block(p, pr, start, nin, nout);
 
     /* выход: ноты ядра и MIDI насквозь, по времени (оба списка уже упорядочены) */
@@ -461,6 +509,20 @@ static void m_bank_edited(void *ctx, bool first)
     hostlog_main(p->log, "gui bank", first, p->host_state != NULL, 0);
 }
 
+static int    m_hits(void *ctx, strum_hit *out) { return hitring_read(&((plug *)ctx)->hits, out); }
+static bool   m_held(void *ctx) { return atomic_load_explicit(&((plug *)ctx)->ui_held, memory_order_relaxed) != 0; }
+/* «Сейчас» по счётчику ядра; не дальше того, что уже отдано хосту. < 0 — времени нет (не анимировать). */
+static double m_now(void *ctx)
+{
+    plug *p = ctx;
+    double t = atomic_load_explicit(&p->test_now, memory_order_relaxed);
+    if (t >= 0) return t;
+    double a = atomic_load_explicit(&p->ui_anchor, memory_order_relaxed);
+    if (isnan(a)) return -1;
+    double now = now_sec() * atomic_load_explicit(&p->ui_sr, memory_order_relaxed) + a;
+    double end = atomic_load_explicit(&p->ui_end, memory_order_relaxed);
+    return now < end ? now : end;
+}
 static double m_tempo(void *ctx) { return atomic_load_explicit(&((plug *)ctx)->tempo_ui, memory_order_relaxed); }
 
 static void m_resize(void *ctx, uint32_t w, uint32_t h)
@@ -488,7 +550,8 @@ static bool g_create(const clap_plugin_t *pl, const char *api, bool floating)
     plug *p = pl->plugin_data;
     if (!g_is_api(pl, api, floating)) return false;
     if (p->gui) return true;
-    strum_gui_model m = { p, m_param, m_edit, m_bank_edited, m_tempo, m_resize, m_log, &p->bank, &p->view, &p->load_version };
+    strum_gui_model m = { p, m_param, m_edit, m_bank_edited, m_tempo, m_resize, m_log, m_hits, m_now, m_held,
+                         &p->bank, &p->view, &p->load_version };
     p->gui = strum_gui_create(&m);
     hostlog_main(p->log, "gui create", p->gui != NULL, 0, 0);
     return p->gui != NULL;
@@ -565,6 +628,15 @@ static bool k_key(const clap_plugin_t *pl, int ch, int code)
 }
 static const strum_gui_key_ext k_gui_key = { k_key };
 
+/* Частное расширение «strum.test-now» (только gui_test): «сейчас» окна задано в сэмплах счётчика ядра; < 0 — снова
+ * по часам. Так кадр подсветки снимается в заданный момент без настоящего времени. */
+typedef struct { void (*set)(const clap_plugin_t *pl, double sample); } strum_test_now_ext;
+static void k_test_now(const clap_plugin_t *pl, double sample)
+{
+    atomic_store_explicit(&((plug *)pl->plugin_data)->test_now, sample, memory_order_relaxed);
+}
+static const strum_test_now_ext k_test_now_ext = { k_test_now };
+
 /* ---------- порты ---------- */
 
 static uint32_t ap_count(const clap_plugin_t *pl, bool is_input) { (void)pl; return is_input ? 0 : 1; }
@@ -610,6 +682,7 @@ static const void *s_get_extension(const clap_plugin_t *pl, const char *id)
     if (!strcmp(id, CLAP_EXT_STATE))       return &k_state;
     if (!strcmp(id, CLAP_EXT_GUI))         return &k_gui;
     if (!strcmp(id, "strum.gui-key"))      return &k_gui_key;
+    if (!strcmp(id, "strum.test-now"))     return &k_test_now_ext;
     return NULL;
 }
 static void s_on_main_thread(const clap_plugin_t *pl) { hostlog_flush(((plug *)pl->plugin_data)->log); }
@@ -626,6 +699,13 @@ static const clap_plugin_t *s_create(const clap_host_t *host)
     for (int i = 0; i < STRUM_NPARAMS; ++i) pv_set(p, i, p->core.params.v[i]);
     strum_view_defaults(&p->view);
     atomic_init(&p->tempo_ui, 120.0);                  /* до первого блока лента рисуется на 120 */
+    hitring_init(&p->hits);
+#ifdef _WIN32
+    QueryPerformanceFrequency(&g_qpf);
+#endif
+    atomic_init(&p->ui_anchor, NAN); atomic_init(&p->ui_sr, 48000.0); atomic_init(&p->ui_end, 0.0);
+    atomic_init(&p->ui_held, 0); atomic_init(&p->test_now, -1.0);
+    p->anchor = NAN;
     atomic_init(&p->gq_w, 0u); atomic_init(&p->gq_r, 0u);
     clock_reset(&p->clock, 48000);
     p->plugin.desc             = &k_desc;
