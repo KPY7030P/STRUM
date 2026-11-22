@@ -60,7 +60,7 @@ typedef struct {
     hostlog                   *log;                /* журнал хоста (флаг-файл), иначе NULL */
     strum_in                   in[MAX_IN];
     strum_out                  out[MAX_OUT];
-    clap_event_midi_t          thru[MAX_THRU];     /* CLAP-сборка: прочие MIDI-сообщения насквозь */
+    clap_event_midi_t          thru[MAX_THRU];     /* прочие MIDI-сообщения (CC, колесо) насквозь */
 #ifdef STRUM_VST3
     clap_event_note_t          ends[MAX_IN];       /* входные note-off блока → NOTE_END для обёртки */
 #endif
@@ -218,7 +218,7 @@ static void push_note_out(const clap_process_t *pr, const strum_out *o)
     pr->out_events->try_push(pr->out_events, &ev.header);
 }
 
-static void log_block(plug *p, const clap_process_t *pr, double start, int nin, int nout)
+static void log_block(plug *p, const clap_process_t *pr, double start, int nin, int nout, int nthru)
 {
     const clap_event_transport_t *tr = pr->transport;
     hostlog_block b;
@@ -240,6 +240,8 @@ static void log_block(plug *p, const clap_process_t *pr, double start, int nin, 
             hostlog_event(p->log, 'I', p->in[i].time, p->in[i].type == STRUM_IN_NOTE_ON, p->in[i].ch, p->in[i].key, p->in[i].vel);
         else
             hostlog_event(p->log, 'P', p->in[i].time, true, p->in[i].param + 1, 0, p->in[i].value);
+    for (int i = 0; i < nthru; ++i)                   /* C время on статус data1 data2 — MIDI насквозь (этап 12) */
+        hostlog_event(p->log, 'C', p->thru[i].header.time, true, p->thru[i].data[0], p->thru[i].data[1], p->thru[i].data[2]);
     for (int i = 0; i < nout; ++i)
         hostlog_event(p->log, 'O', p->out[i].time, p->out[i].on, p->out[i].ch, p->out[i].key, p->out[i].vel);
     if (ask && p->host->request_callback) p->host->request_callback(p->host);
@@ -349,12 +351,13 @@ static clap_process_status s_process(const clap_plugin_t *pl, const clap_process
     int nout = strum_block(&p->core, start, clock_samples_per_beat(&p->clock), p->clock.tempo, frames,
                            p->in, nin, p->out, MAX_OUT);
     publish_ui(p, t_blk, s_blk, frames);
-    if (p->log) log_block(p, pr, start, nin, nout);
+    if (p->log) log_block(p, pr, start, nin, nout, nthru);
 
-    /* выход: ноты ядра и MIDI насквозь, по времени (оба списка уже упорядочены) */
+    /* выход: ноты ядра и MIDI насквозь, по времени (оба списка уже упорядочены). В одном сэмпле CC и колесо
+     * раньше нот: педаль и колесо действуют уже на первую струну удара (DECISIONS, этап 12). */
     int a = 0, b = 0;
     while (a < nout || b < nthru) {
-        if (b >= nthru || (a < nout && p->out[a].time <= p->thru[b].header.time)) push_note_out(pr, &p->out[a++]);
+        if (b >= nthru || (a < nout && p->out[a].time < p->thru[b].header.time)) push_note_out(pr, &p->out[a++]);
         else {
             clap_event_midi_t m = p->thru[b++];
             m.port_index = 0;
@@ -662,11 +665,9 @@ static bool np_get(const clap_plugin_t *pl, uint32_t idx, bool is_input, clap_no
     if (idx != 0) return false;
     memset(info, 0, sizeof *info);
     info->id = is_input ? 0 : 1;
-#ifdef STRUM_VST3
-    info->supported_dialects = CLAP_NOTE_DIALECT_CLAP;   /* без MIDI: wrapper не создаёт MIDI-параметры */
-#else
+    /* MIDI-диалект и в VST3: только так wrapper отдаёт Live IMidiMapping, и CC с колесом приходят на вход
+     * (DECISIONS, этап 12). Ноты wrapper всё равно переводит в NOTE_ON/OFF. */
     info->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
-#endif
     info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
     strcpy(info->name, is_input ? "Notes In" : "Notes Out");
     return true;

@@ -22,6 +22,9 @@ Voice Input).
 Live обрезает дубль по концу лупа: нота, звучащая через стык, в дубле кончается на конце лупа — это не ошибка.
 Humanize случаен: при Hum T / Hum V нота должна лечь в ±Hum T % окна удара от своего места и ±Hum V по силе (1..127), длина —
 Gate от её настоящего начала; точных моментов humanize разбор не проверяет.
+CC и колесо (этап 12, live_scenario.CC_ENVS): огибающие клипа записи (ControllerTargets.0 — колесо, .1 — aftertouch, .2+n — CC n).
+Ступень — запись должна сменить значение на то же в тот же момент (допуск как у нот); рампа — каждое записанное
+значение внутри неё лежит на линии с допуском в блок по времени и ±1 по значению; чужих контроллеров нет.
 """
 import gzip, math, os, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
@@ -295,6 +298,86 @@ def notes_in(events):
     return sorted(out)
 
 
+def cc_of(track):
+    """Огибающие CC клипов дорожки: контроллер ('pb' или номер CC) → [(момент, значение)] — смены значения."""
+    mc = track.find('DeviceChain/MainSequencer/MidiControllers')
+    ctrl = {}
+    for c in mc:
+        i = int(c.tag.split('.')[1])
+        ctrl[c.get('Id')] = 'pb' if i == 0 else 'at' if i == 1 else i - 2
+    out = {}
+    ev = track.find('DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events')
+    for clip in ev.iter('MidiClip'):
+        start = float(clip.find('CurrentStart').get('Value'))
+        lstart = float(clip.find('Loop/LoopStart').get('Value'))
+        for ce in clip.iter('ClipEnvelope'):
+            k = ctrl.get(ce.find('EnvelopeTarget/PointeeId').get('Value'))
+            if k is None: continue
+            # точки в порядке файла; ступень Live хранит парой в один момент (старое, новое) — в момент остаётся
+            # последнее значение; в списке — только смены значения
+            evs = [(float(e.get('Time')), float(e.get('Value'))) for e in ce.iter('FloatEvent')]
+            last = {}
+            for t, v in evs: last[t] = v
+            prev, seq = None, []
+            for t in sorted(last):
+                if last[t] != prev:
+                    if t > -1e6: seq.append((start + t - lstart, last[t]))
+                    prev = last[t]
+            out.setdefault(k, []).extend(seq)
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def check_cc(rec, tol_at, spb_at, bars):
+    """Сверка CC и колеса с CC_ENVS. Возвращает число расхождений."""
+    exp = S.cc_events()
+    lo, hi = (S.bar(bars[0]), S.bar(bars[1] + 1)) if bars else (0, S.bar(S.LAST_BAR + 3))
+    bad, worst, nstep = 0, 0.0, 0
+    for k in sorted(set(rec) - set(exp), key=str):
+        if any(lo <= t < hi for t, _ in rec[k]):
+            bad += 1; print(f'CC {k}: записан, а в сценарии его нет')
+    for k, pts in exp.items():
+        if not any(lo <= t < hi for t, _ in pts): continue
+        name = 'колесо' if k == 'pb' else f'CC{k}'
+        got = [(float(t), v) for t, v in rec.get(k, []) if lo - 1 <= t < hi + 1]
+        lines = []
+        for (ta, va), (tb, vb) in zip(pts, pts[1:]):
+            ta, tb = float(ta), float(tb)
+            if not lo <= tb < hi: continue
+            if ta == tb and va != vb:                       # ступень: смена на vb в момент tb
+                nstep += 1
+                tol = tol_at(tb)
+                hit = [t for t, v in got if abs(t - tb) <= tol and v == vb]
+                if hit: worst = max(worst, min(abs(t - tb) for t in hit) * spb_at(tb))
+                else:
+                    near = [(round(t, 4), v) for t, v in got if abs(t - tb) <= 0.25]
+                    lines.append(f'ступень на {tb:.3f} (такт {int(tb // 4) + 1}.{tb % 4 + 1:g}) → {vb:g}: нет; рядом {near[:4]}')
+            elif tb > ta and va == vb:                      # держится: внутри других значений нет
+                tol = tol_at(ta)
+                other = [(round(t, 4), v) for t, v in got if ta - tol <= t < tb - tol and v != va]
+                if other: lines.append(f'{ta:.3f}-{tb:.3f} ждали {va:g}, записано {other[:4]}')
+            elif tb > ta:                                   # рампа: значения на линии (± блок по времени, ±1)
+                d = BLOCK / spb_at(ta)
+                inside = [(t, v) for t, v in got if ta + 1e-6 < t < tb - 1e-6]
+                if not inside: lines.append(f'рампа {ta:.3f}-{tb:.3f}: ни одного значения')
+                end = [v for t, v in got if t <= tb + tol_at(tb)]     # к концу рампы значение дошло до vb
+                if not end or abs(end[-1] - vb) > 1:
+                    lines.append(f'рампа {ta:.3f}-{tb:.3f}: к концу {end[-1] if end else "—"}, ждали {vb:g}')
+                for t, v in inside:
+                    a, b = float(S.cc_value(pts, F(max(ta, t - d)))), float(S.cc_value(pts, F(min(tb, t + d))))
+                    if not min(a, b) - 1 <= v <= max(a, b) + 1:
+                        lines.append(f'рампа {ta:.3f}-{tb:.3f}: на {t:.4f} значение {v:g}, ждали {a:.0f}…{b:.0f}'); break
+        # после последней точки значение держится
+        tl, vl = float(pts[-1][0]), pts[-1][1]
+        after = [v for t, v in got if t > tl + tol_at(tl)]
+        if after and any(v != vl for v in after): lines.append(f'после {tl:.3f} ждали {vl}, записано {after[:4]}')
+        if lines:
+            bad += len(lines); print(f'{name}: РАСХОЖДЕНИЯ'); [print('    ' + l) for l in lines[:12]]
+        else:
+            print(f'{name}: {len(got)} значений — ok')
+    if nstep: print(f'CC: ступеней {nstep}, худшее отклонение {worst:.2f} сэмпла')
+    return bad
+
+
 def plugin_output(host, clap, block='256'):
     """Сценарий → мини-хост с настоящим STRUM.clap → ноты (доля, высота, длина, велосити)."""
     lines = [f'tempo {S.TEMPO}']
@@ -390,6 +473,7 @@ def main():
         root = ET.fromstring(gzip.open(path).read())
         tracks = {t.find('Name/EffectiveName').get('Value'): t for t in root.find('LiveSet/Tracks')}
         rec = notes_of(tracks['Запись выхода']); takes = takes_of(tracks['Запись выхода'])
+        rec_cc = cc_of(tracks['Запись выхода'])
         print(f'файл: {path}')
     spb = SR * 60 / S.TEMPO
     if PLUGIN:
@@ -473,6 +557,8 @@ def main():
             print(f'такт {b:2d}: {n:3d} нот — ok')
     print(f'худшее отклонение: {worst:.2f} сэмпла')
     total = sum(len(v) for v in bad_by_bar.values())
+    if not PLUGIN:                                      # мини-хост сценария CC не играет (их проверяет clap_host)
+        total += check_cc(rec_cc, tol_at, spb_at, BARS)
     if not loop_ok: total += 1
     print('ИТОГ:', 'всё совпало' if total == 0 else f'расхождений {total}')
     return 0 if total == 0 else 1

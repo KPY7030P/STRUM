@@ -1,0 +1,105 @@
+diff --git a/src/detail/vst3/parameter.cpp b/src/detail/vst3/parameter.cpp
+index 8c4ace7..5fc2709 100644
+--- a/src/detail/vst3/parameter.cpp
++++ b/src/detail/vst3/parameter.cpp
+@@ -170,11 +170,11 @@ Vst3Parameter* Vst3Parameter::create(uint8_t bus, uint8_t channel, uint8_t cc, V
+   }
+ 
+   v.defaultNormalizedValue = 0;
+-  v.stepCount = 128;
++  v.stepCount = 127;  // STRUM patch: 128 values = 127 steps (was 128: CC 127 arrived as 128)
+ 
+   if (cc == Vst::ControllerNumbers::kPitchBend)
+   {
+-    v.stepCount = 16384;
++    v.stepCount = 16383;  // STRUM patch: was 16384, full bend up wrapped to -8192
+   }
+ 
+   auto result = new Vst3Parameter(v, bus, channel, cc);
+diff --git a/src/detail/vst3/process.cpp b/src/detail/vst3/process.cpp
+index 23f5ba8..a4fea4a 100644
+--- a/src/detail/vst3/process.cpp
++++ b/src/detail/vst3/process.cpp
+@@ -304,6 +304,8 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData& data)
+           if (k->getPoint(nums - 1, offset, value) == kResultOk)
+           {
+             // create MIDI event
++            // STRUM patch: round, normalized cc/127 * 127 may land just below the integer
++            value = std::floor(param->asClapValue(value) + 0.5);
+             clap_multi_event_t n;
+             n.param.header.type = CLAP_EVENT_MIDI;
+             n.param.header.flags = 0;
+@@ -316,12 +318,12 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData& data)
+             {
+               case Vst::ControllerNumbers::kAfterTouch:
+                 n.midi.data[0] = 0xD0 | param->channel;
+-                n.midi.data[1] = param->asClapValue(value);
++                n.midi.data[1] = (uint8_t)value;
+                 n.midi.data[2] = 0;
+                 break;
+               case Vst::ControllerNumbers::kPitchBend:
+               {
+-                auto val = (uint16_t)param->asClapValue(value);
++                auto val = (uint16_t)value;
+                 n.midi.data[0] = 0xE0 | param->channel;  // $Ec
+                 n.midi.data[1] = (val & 0x7F);           // LSB
+                 n.midi.data[2] = (val >> 7) & 0x7F;      // MSB
+@@ -329,7 +331,7 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData& data)
+               break;
+               case Vst::ControllerNumbers::kCtrlProgramChange:
+               {
+-                auto val = (uint16_t)param->asClapValue(value);
++                auto val = (uint16_t)value;
+                 n.midi.data[0] = 0xC0 | param->channel;  // $Cc
+                 n.midi.data[1] = (val & 0x7F);           // only one byte
+                 n.midi.data[2] = 0;
+@@ -338,7 +340,7 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData& data)
+               default:
+                 n.midi.data[0] = 0xB0 | param->channel;
+                 n.midi.data[1] = param->controller;
+-                n.midi.data[2] = param->asClapValue(value);
++                n.midi.data[2] = (uint8_t)value;
+                 break;
+             }
+ 
+@@ -766,6 +768,40 @@ bool ProcessAdapter::enqueueOutputEvent(const clap_event_header_t* event)
+       break;
+ 
+     case CLAP_EVENT_MIDI:
++    {
++      // STRUM patch: CC, pitch bend and pressure go out as LegacyMIDICCOut (VST3 has no raw MIDI out)
++      auto m = reinterpret_cast<const clap_event_midi*>(event);
++      Steinberg::Vst::Event oe{};
++      oe.type = Steinberg::Vst::Event::kLegacyMIDICCOutEvent;
++      oe.busIndex = 0;
++      oe.sampleOffset = m->header.time;
++      oe.midiCCOut.channel = m->data[0] & 0x0F;
++      switch (m->data[0] & 0xF0)
++      {
++        case 0xB0:
++          oe.midiCCOut.controlNumber = m->data[1];
++          oe.midiCCOut.value = m->data[2];
++          break;
++        case 0xE0:
++          oe.midiCCOut.controlNumber = Steinberg::Vst::kPitchBend;
++          oe.midiCCOut.value = m->data[1];   // LSB
++          oe.midiCCOut.value2 = m->data[2];  // MSB
++          break;
++        case 0xD0:
++          oe.midiCCOut.controlNumber = Steinberg::Vst::kAfterTouch;
++          oe.midiCCOut.value = m->data[1];
++          break;
++        case 0xA0:
++          oe.midiCCOut.controlNumber = Steinberg::Vst::kCtrlPolyPressure;
++          oe.midiCCOut.value = m->data[1];
++          oe.midiCCOut.value2 = m->data[2];
++          break;
++        default:
++          return true;
++      }
++      if (_vstdata && _vstdata->outputEvents) _vstdata->outputEvents->addEvent(oe);
++    }
++      return true;
+     case CLAP_EVENT_MIDI_SYSEX:
+     case CLAP_EVENT_MIDI2:
+       return true;

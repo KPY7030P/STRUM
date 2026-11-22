@@ -80,3 +80,8 @@ clap-wrapper 0.9.1 (`src/detail/vst3/process.cpp`, `enqueueOutputEvent`) на в
 **молча выбрасывается**. Спецификация требует пропускать их насквозь. Варианты: патч к
 wrapper в `patches/` (перевод в `kLegacyMIDICCOutEvent`) или признать, что в Live CC
 пишутся прямо на дорожку 2. Проверить отдельно, после основной схемы.
+
+**Решено в этапе 12 (2026-11-22).** Патч `patches/clap-wrapper/midi-cc.patch` переводит выход в
+`kLegacyMIDICCOutEvent`; вход VST3 — MIDI-диалект (Live отдаёт CC и колесо клипа через IMidiMapping).
+В Live 12.3 CC1, CC64 и колесо с клипа дорожки 1 доходят до MIDI From дорожки 2 и пишутся в её клип
+(огибающие клипа, `ControllerTargets.0` — колесо, `.2+n` — CC n), ступени — ровно на своём моменте.

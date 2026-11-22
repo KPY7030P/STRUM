@@ -159,8 +159,32 @@ def set_arm_monitor(t, armed, monitor):  # monitor: 0 In, 1 Auto, 2 Off
 tmpl_clip = copy.deepcopy(drift_src.find('DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events/MidiClip'))
 
 
-def add_clip(t, name, start, length, notes, color):
-    """notes: (pitch, time from clip start, duration, velocity)."""
+def controller_target(t, ctrl):
+    """Id цели MIDI-контроллера дорожки: ControllerTargets.0 — колесо, .1 — channel pressure, .2+n — CC n
+    (в демо Live 12 у .0 значения −8192…8191)."""
+    idx = 0 if ctrl == 'pb' else int(ctrl) + 2
+    return t.find(f'DeviceChain/MainSequencer/MidiControllers/ControllerTargets.{idx}').get('Id')
+
+
+def add_clip_envelope(env, pointee, points):
+    """Огибающая клипа: points — (доля от начала клипа, значение); две точки в одном моменте — ступень."""
+    ce = ET.SubElement(env, 'ClipEnvelope', Id=str(len(env)))
+    ET.SubElement(ET.SubElement(ce, 'EnvelopeTarget'), 'PointeeId', Value=str(pointee))
+    auto = ET.SubElement(ce, 'Automation')
+    ev = ET.SubElement(auto, 'Events')
+    ET.SubElement(ev, 'FloatEvent', Id='0', Time='-63072000', Value=repr(float(points[0][1])))
+    for n, (time, value) in enumerate(points, 1):
+        ET.SubElement(ev, 'FloatEvent', Id=str(n), Time=repr(float(time)), Value=repr(float(value)))
+    tv = ET.SubElement(auto, 'AutomationTransformViewState')
+    ET.SubElement(tv, 'IsTransformPending', Value='false')
+    ET.SubElement(tv, 'TimeAndValueTransforms')
+    ET.SubElement(ET.SubElement(ce, 'LoopSlot'), 'Value')
+    sp = ET.SubElement(ce, 'ScrollerTimePreserver')
+    ET.SubElement(sp, 'LeftTime', Value='0'); ET.SubElement(sp, 'RightTime', Value='0')
+
+
+def add_clip(t, name, start, length, notes, color, envs=()):
+    """notes: (pitch, time from clip start, duration, velocity); envs: (контроллер, точки) — огибающие CC клипа."""
     c = copy.deepcopy(tmpl_clip)
     events = t.find('DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events')
     c.set('Id', str(len(events))); c.set('Time', str(start))
@@ -178,6 +202,8 @@ def add_clip(t, name, start, length, notes, color):
     env = c.find('Envelopes/Envelopes')
     if env is not None:
         for e in list(env): env.remove(e)
+        for ctrl, pts in envs:
+            add_clip_envelope(env, controller_target(t, ctrl), [(float(a), float(v)) for a, v in pts])
     kts = c.find('Notes/KeyTracks')
     for k in list(kts): kts.remove(k)
     pa = c.find('Notes/PerNoteEventStore/EventLists')
@@ -308,7 +334,8 @@ set_arm_monitor(rec_t, True, 1)
 CLIP_COLOR = 13
 for start_bar, length, name, notes in S.CLIPS:
     add_clip(plug_t, name, float(S.bar(start_bar)), float(length),
-             [(k, float(st), float(d), v) for k, st, d, v in notes], CLIP_COLOR)
+             [(k, float(st), float(d), v) for k, st, d, v in notes], CLIP_COLOR,
+             [(ctrl, pts) for b, ctrl, pts in S.CC_ENVS if b == start_bar])
 
 # Ленты STRUM: по AutomationTarget слота с нужным ParameterId; значения 0..1
 targets = {int(p.find('ParameterId').get('Value')): p.find('ParameterValue/AutomationTarget').get('Id')
@@ -442,6 +469,13 @@ Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Л
   такты 131-132  слот 4 (-U-U, только верх) на 131.1, слот 7 (DU: вниз по нижним, вверх по верхним) на 132.1;
                  аккорд отпущен посреди удара 132.4: несыгранные струны — контуром, имена тускнеют
   Чек-лист — docs/owner-check-11.md.
+Этап 12, такты 133-136: CC и колесо с дорожки 1 доходят до Drift. Аккорд из 6 нот, 1/4, темп 70. В клипе дорожки 1
+огибающие (Clip → Envelopes → MIDI Ctrl): CC1, CC64, Pitch Bend.
+  такт 133       CC1 ступенями 0 -> 32 -> 64 -> 96 по долям (на Drift CC1 — модуляция: тембр меняется по долям)
+  такт 134       CC1 127 -> 0 плавно; педаль CC64 нажата на 134.1 вместе с ударом
+  такт 135       педаль отпущена на 135.1; колесо плавно вверх до упора к 135.3, держится
+  такт 136       колесо сброшено на 136.1; на 136.2.5 рывок вниз (полтона-тон), на 136.3.5 назад
+  В записи (дорожка «Запись выхода») — те же огибающие: Clip → Envelopes → MIDI Ctrl. Чек-лист — docs/owner-check-12.md.
 Этап 14, такты 137-153: удар от темпа и шага. Аккорд из 6 нот, слот 1; темп меняется в тихих тактах.
   такты 138-140  120 BPM, Division 1/4 -> 1/8 -> 1/16 по такту: удар каждый раз та же доля шага, не «прилипает» к краю
   такты 142-143  70 BPM, 1/4: удар растянут (медленный бой)
@@ -456,7 +490,7 @@ Claude — он сверит записанные ноты со своей ко�
 Чек-листы: docs/owner-check-1.md (такты 1-24), docs/owner-check-2.md (25-48), docs/owner-check-3.md (49-60),
 docs/owner-check-4.md (61-76),
 docs/owner-check-5.md (77-92), docs/owner-check-6.md (93-104), docs/owner-check-7.md (105-116),
-docs/owner-check-8.md (117-124, окно), docs/owner-check-11.md (125-132, удар виден),
+docs/owner-check-8.md (117-124, окно), docs/owner-check-11.md (125-132, удар виден), docs/owner-check-12.md (133-136, CC и колесо),
 docs/owner-check-14.md (137-153, удар от темпа и шага).
 '''
 with open(os.path.join(OUT_DIR, 'КАК ПОЛЬЗОВАТЬСЯ.txt'), 'w', encoding='utf-8', newline=chr(10)) as f:
