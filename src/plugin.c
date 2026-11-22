@@ -437,6 +437,19 @@ static const clap_plugin_params_t k_params = { pa_count, pa_info, pa_value, pa_t
 
 /* ---------- state ---------- */
 
+/* Журнал: что ушло в состояние / пришло из него. Хеш FNV-1a всего блоба (рисунки, вид) и параметры по три в строке
+ * в порядке таблицы params.c — так сохранение и загрузка сверяются с .als и с тем, что потом шлёт хост. */
+static void log_state(plug *p, const char *what, const strum_params *v, size_t len)
+{
+    if (!p->log) return;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < len; ++i) h = (h ^ p->state_buf[i]) * 16777619u;
+    hostlog_main(p->log, what, (double)len, (double)h, p->load_version);
+    for (int i = 0; i < STRUM_NPARAMS; i += 3)
+        hostlog_main(p->log, "  params", v->v[i], i + 1 < STRUM_NPARAMS ? v->v[i + 1] : NAN,
+                     i + 2 < STRUM_NPARAMS ? v->v[i + 2] : NAN);
+}
+
 static bool st_save(const clap_plugin_t *pl, const clap_ostream_t *os)
 {
     plug *p = pl->plugin_data;
@@ -448,6 +461,7 @@ static bool st_save(const clap_plugin_t *pl, const clap_ostream_t *os)
         if (w <= 0) return false;
         at += (size_t)w;
     }
+    log_state(p, "state save", &v, len);
     return true;
 }
 
@@ -462,10 +476,14 @@ static bool st_load(const clap_plugin_t *pl, const clap_istream_t *is)
         if (r == 0) break;
         len += (size_t)r;
     }
-    if (len == 0) return true;                 /* пустое состояние: остаются текущие значения */
+    if (len == 0) { hostlog_main(p->log, "state load empty", 0, 0, 0); return true; }   /* остаются текущие */
     strum_params v;
-    if (!strum_state_load_view(&v, &p->bank, &p->view, p->state_buf, len)) return false;
+    if (!strum_state_load_view(&v, &p->bank, &p->view, p->state_buf, len)) {
+        hostlog_main(p->log, "state load rejected", (double)len, 0, 0);
+        return false;
+    }
     ++p->load_version;
+    log_state(p, "state load", &v, len);
     strum_bank3_publish(&p->bank3, &p->bank);         /* банк раньше Slot: новый слот не играет старый банк */
     for (int i = 0; i < STRUM_NPARAMS; ++i) pv_set(p, i, v.v[i]);
     if (p->host_params) p->host_params->rescan(p->host, CLAP_PARAM_RESCAN_VALUES);
