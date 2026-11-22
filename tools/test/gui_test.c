@@ -565,10 +565,14 @@ static void t_icons(inst *x)
     const strum_step *sp = &g_bank.slot[0].step[1];
     CHECK(sp->type == STRUM_STEP_X && sp->str == STRUM_STR_HIGH && sp->st.start == 70, "тип X, STR HIGH, VEL 70: %d %d %g",
           sp->type, sp->str, sp->st.start);
+    /* этап 14: смена типа сохраняет TIME и SHAPE (заводской удар вверх: 13 %, SHAPE 0) */
+    CHECK(sp->st.time == 13 && sp->st.shape == 0, "смена типа: TIME %g SHAPE %g сохранены", sp->st.time, sp->st.shape);
     CHECK(g_dirty - d0 == 1, "смена типа — mark_dirty: %d", g_dirty - d0);
     click(x, 52 + 202 + 4, 32, 0); click(x, 52 + 202 + 4, 32, 0); click(x, 52 + 202 + 4, 32, 0);
     read_state(x);
-    CHECK(g_bank.slot[0].step[1].type == STRUM_STEP_U, "по кругу назад к вверх: %d", g_bank.slot[0].step[1].type);
+    CHECK(g_bank.slot[0].step[1].type == STRUM_STEP_U && g_bank.slot[0].step[1].st.time == 13 && g_bank.slot[0].step[1].st.shape == 0 &&
+          g_bank.slot[0].step[1].st.start == 108, "по кругу назад к вверх: тип %d, TIME %g, SHAPE %g, START %g", g_bank.slot[0].step[1].type,
+          g_bank.slot[0].step[1].st.time, g_bank.slot[0].step[1].st.shape, g_bank.slot[0].step[1].st.start);
     /* длина: − до 1, + возвращает прежний шаг */
     click(x, 460, 44, 0);
     read_state(x);
