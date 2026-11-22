@@ -196,7 +196,7 @@ int main(int argc, char **argv)
     CHECK(pa && st && np, "нет params/state/note-ports");
     /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot; этап 5: 15-18 — Swing, Hum T, Hum V, Follow;
      * этап 6: 19 — Start; этап 7: 20-25 — генератор аккордов */
-    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25 };
+    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25 };   /* 26 — Hum T, этап 14 */
     enum { NP = 17 };
     CHECK(pa->count(p) == NP, "параметров %u, ждали %d", pa->count(p), NP);
     for (uint32_t i = 0; i < pa->count(p) && i < NP; ++i) {
@@ -216,14 +216,15 @@ int main(int argc, char **argv)
     { clap_param_info_t inf; pa->get_info(p, 5, &inf);
       CHECK(inf.min_value == 0 && inf.max_value == 7 && (inf.flags & CLAP_PARAM_IS_ENUM), "Slot: список 0..7, флаги %x", inf.flags);
       pa->value_to_text(p, 14, 7, txt, sizeof txt); CHECK(!strcmp(txt, "8"), "текст Slot 7: %s", txt); }
-    { static const double mx[4] = { 100, 30, 40, 100 };
+    { static const double mx[4] = { 100, 20, 40, 100 };
       for (int i = 0; i < 4; ++i) {
           clap_param_info_t inf; pa->get_info(p, 6 + i, &inf);
           CHECK(inf.min_value == 0 && inf.max_value == mx[i] && !(inf.flags & CLAP_PARAM_IS_STEPPED),
                 "%s: %g..%g, флаги %x", inf.name, inf.min_value, inf.max_value, inf.flags);
       }
       pa->value_to_text(p, 15, 50, txt, sizeof txt); CHECK(!strcmp(txt, "50 %"), "текст Swing 50: %s", txt);
-      pa->value_to_text(p, 16, 12, txt, sizeof txt); CHECK(!strcmp(txt, "12.0 ms"), "текст Hum T 12: %s", txt); }
+      pa->value_to_text(p, 26, 12, txt, sizeof txt); CHECK(!strcmp(txt, "12.0 %"), "текст Hum T 12: %s", txt);
+      double dummy; CHECK(!pa->get_value(p, 16, &dummy), "id 16 (Hum T в мс) ещё отвечает"); }
     { static const double mx[6] = { 2, 10, 11, 1, 1, 1 };
       for (int i = 0; i < 6; ++i) {
           clap_param_info_t inf; pa->get_info(p, 11 + i, &inf);   /* после Start (индекс 10) */
@@ -258,7 +259,7 @@ int main(int argc, char **argv)
         check_pairs("генератор аккордов");
     }
 
-    /* этап 5: Swing 100, Follow 100, Hum T 20, Hum V 30 событиями параметров; 6 нот разной силы, 1/8, 120 BPM —
+    /* этап 5: Swing 100, Follow 100, Hum T 20 %, Hum V 30 событиями параметров; 6 нот разной силы, 1/8, 120 BPM —
      * блоки разных размеров дают тот же выход (humanize — от зерна ядра, не от блоков) */
     printf("swing, follow, humanize: блоки 1/64/256/4096\n");
     {
@@ -267,7 +268,7 @@ int main(int argc, char **argv)
         for (int hum = 0; hum < 2; ++hum) {
             sev e6[32]; int n6 = 0;
             e6[n6++] = (sev){ 0, 2, 1, 3 }; e6[n6++] = (sev){ 0, 2, 15, 100 }; e6[n6++] = (sev){ 0, 2, 18, 100 };
-            if (hum) { e6[n6++] = (sev){ 0, 2, 16, 20 }; e6[n6++] = (sev){ 0, 2, 17, 30 }; e6[n6++] = (sev){ 0, 2, 12, 0.5 }; }
+            if (hum) { e6[n6++] = (sev){ 0, 2, 26, 20 }; e6[n6++] = (sev){ 0, 2, 17, 30 }; e6[n6++] = (sev){ 0, 2, 12, 0.5 }; }
             for (int i = 0; i < 6; ++i) e6[n6++] = (sev){ 0, 0, C6[i], V[i] };
             for (int i = 0; i < 6; ++i) e6[n6++] = (sev){ 2, 1, C6[i], 0 };
             static rec r6[16384]; int nr6 = 0;
@@ -405,12 +406,13 @@ int main(int argc, char **argv)
         CHECK(same && worst <= 1, "%s: против блока 1: порядок %s, худшее %lld сэмпла", what, same ? "тот же" : "ДРУГОЙ", worst);
     }
 
-    /* тест 3: аккорд отпущен через 25 мс, посреди удара вниз (45 мс), Release Stops вкл и выкл */
+    /* тест 3: аккорд отпущен посреди удара вниз — между 3-й и 4-й струной (заводской удар 19 % окна, SHAPE 20: на 70 BPM
+     * и 1/2 они на 0.081 и 0.130 доли), Release Stops вкл и выкл */
     for (int rs = 1; rs >= 0; --rs) {
         printf("тест 3 спецификации, Release Stops %s\n", rs ? "вкл" : "выкл");
         n = 0;
         ev[n++] = (sev){ 0, 2, 1, 1 }; ev[n++] = (sev){ 0, 2, 10, rs };
-        n = chord(ev, n, 0, 0.025 * 70 / 60, 0.8);
+        n = chord(ev, n, 0, 0.105, 0.8);
         const clap_plugin_t *q = make();
         run(q, 70, ev, n, 8, 256);
         kill(q);

@@ -1,16 +1,21 @@
 #include "bank.h"
 
-/* Шаги по умолчанию (макет v4, STEPDEF): TIME мс, SHAPE, START, END. */
-#define ST_D  { 45, 20, 100, 81 }
-#define ST_U  { 30,  0, 108, 96 }
-#define ST_X  {  6,  0,  70, 60 }
-#define ST_R  {  0,  0,   0,  0 }
-#define D  { STRUM_STEP_D,    STRUM_STR_ALL,  ST_D }
-#define U  { STRUM_STEP_U,    STRUM_STR_ALL,  ST_U }
+/* Шаг по умолчанию (этап 14, слово владельца): TIME 100 % окна удара (весь шаг), SHAPE 80; силы — макет v4.
+ * TIME % окна, SHAPE, START, END. Глушение и пауза TIME и SHAPE не читают. */
+#define ST_D  { 100, 80, 100, 81 }
+#define ST_U  { 100, 80, 108, 96 }
+#define ST_X  { 100, 80,  70, 60 }
+#define ST_R  { 100, 80,   0,  0 }
+/* Заводские рисунки: удары макета v4 (45 мс / SHAPE 20 вниз, 30 мс / 0 вверх), переведённые в % окна по 120 BPM и
+ * 1/4 (окно 0.95 · 250 мс = 237.5 мс) — DECISIONS, этап 14. */
+#define FT_D  { 19, 20, 100, 81 }
+#define FT_U  { 13,  0, 108, 96 }
+#define D  { STRUM_STEP_D,    STRUM_STR_ALL,  FT_D }
+#define U  { STRUM_STEP_U,    STRUM_STR_ALL,  FT_U }
 #define X  { STRUM_STEP_X,    STRUM_STR_ALL,  ST_X }
 #define R  { STRUM_STEP_REST, STRUM_STR_ALL,  ST_R }
-#define DL { STRUM_STEP_D,    STRUM_STR_LOW,  ST_D }
-#define UH { STRUM_STEP_U,    STRUM_STR_HIGH, ST_U }
+#define DL { STRUM_STEP_D,    STRUM_STR_LOW,  FT_D }
+#define UH { STRUM_STEP_U,    STRUM_STR_HIGH, FT_U }
 /* шаги за длиной рисунка — паузы */
 #define PAD R, R, R, R, R, R, R, R, R, R, R, R, R, R
 
@@ -27,7 +32,8 @@ const strum_bank strum_factory_bank = { {
 
 strum_step strum_step_default(int type)
 {
-    static const strum_step k[STRUM_STEP_TYPES] = { D, U, X, R };
+    static const strum_step k[STRUM_STEP_TYPES] = { { STRUM_STEP_D, STRUM_STR_ALL, ST_D }, { STRUM_STEP_U, STRUM_STR_ALL, ST_U },
+                                                    X, R };
     return k[type >= 0 && type < STRUM_STEP_TYPES ? type : STRUM_STEP_REST];
 }
 

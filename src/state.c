@@ -16,12 +16,15 @@ static double clampd(double v, double lo, double hi, double def)
 }
 static int clampi(double v, int lo, int hi, int def) { return (int)floor(clampd(v, lo, hi, def) + 0.5); }
 
+/* Окно удара старых проектов: 0.95 · 250 мс (полупериод 1/4 на 120 BPM) — так звучал заводской бой. */
+#define STRUM_OLD_WINDOW_MS 237.5
+
 static double step_field(const strum_step *s, uint32_t f)
 {
     switch (f) {
     case STRUM_SF_TYPE:  return s->type;
     case STRUM_SF_STR:   return s->str;
-    case STRUM_SF_TIME:  return s->st.time_ms;
+    case STRUM_SF_TIME:  return s->st.time;
     case STRUM_SF_SHAPE: return s->st.shape;
     case STRUM_SF_START: return s->st.start;
     default:             return s->st.end;
@@ -32,7 +35,12 @@ static void set_step_field(strum_step *s, uint32_t f, double v)
 {
     switch (f) {
     case STRUM_SF_STR:   s->str = clampi(v, 0, STRUM_STR_N - 1, s->str); break;
-    case STRUM_SF_TIME:  s->st.time_ms = clampd(v, 0, 200, s->st.time_ms); break;
+    case STRUM_SF_TIME:  s->st.time = clampd(v, 0, 100, s->st.time); break;
+    case STRUM_SF_TIME_MS:                                 /* TIME в мс (до этапа 14): % окна по 120 BPM и 1/4 — */
+        if (s->type != STRUM_STEP_D && s->type != STRUM_STEP_U) break;   /* окно 237.5 мс (DECISIONS); у глушения и */
+        s->st.time = floor(clampd(v, 0, 200, 0) / STRUM_OLD_WINDOW_MS * 100 + 0.5);   /* паузы — по умолчанию */
+        if (s->st.time > 100) s->st.time = 100;
+        break;
     case STRUM_SF_SHAPE: s->st.shape = clampd(v, -100, 100, s->st.shape); break;
     case STRUM_SF_START: s->st.start = clampd(v, 0, 127, s->st.start); break;
     case STRUM_SF_END:   s->st.end = clampd(v, 0, 127, s->st.end); break;
@@ -57,11 +65,13 @@ static uint8_t *write_bank_block(uint8_t *q, const strum_bank *b)
         put32(q + 4, STRUM_STEPS);
         q += 8;
         for (int k = 0; k < STRUM_STEPS; ++k) {
+            static const uint32_t k_fields[STRUM_SF_N] = { STRUM_SF_TYPE, STRUM_SF_STR, STRUM_SF_TIME, STRUM_SF_SHAPE,
+                                                            STRUM_SF_START, STRUM_SF_END };
             put32(q, STRUM_SF_N);
             q += 4;
-            for (uint32_t f = 1; f <= STRUM_SF_N; ++f, q += 12) {
-                put32(q, f);
-                put64(q + 4, step_field(&pt->step[k], f));
+            for (int i = 0; i < STRUM_SF_N; ++i, q += 12) {
+                put32(q, k_fields[i]);
+                put64(q + 4, step_field(&pt->step[k], k_fields[i]));
             }
         }
     }

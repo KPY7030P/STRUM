@@ -10,6 +10,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Старое поле TIME 45 мс (до этапа 14) после загрузки, % окна — DECISIONS, этап 14. */
+#define STRUM_TEST_OLD_TIME_45 19
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -171,21 +174,25 @@ static void check_pairs(const char *what)
 }
 
 /* ---------- своя копия формул (независимая от curve.c) ---------- */
-/* Заводские удары (слот 1 макета v4): TIME мс, SHAPE, START, END. */
-static const double STROKE[2][4] = { { 45, 20, 100, 81 }, { 30, 0, 108, 96 } };
+/* Заводские удары (слот 1): TIME % окна удара, SHAPE, START, END (этап 14). */
+static const double STROKE[2][4] = { { 19, 20, 100, 81 }, { 13, 0, 108, 96 } };
 
-/* Смещение k-й струны удара в долях: TIME · x^(2^(SHAPE/100)), x = k/(N−1); не дальше 0.95 · lim (доли до
- * следующего удара). */
+/* Смещение k-й струны удара в долях: TIME/100 · W · x^(2^(SHAPE/100)), x = k/(N−1), окно W = 0.95 · lim (lim — доли
+ * до следующего удара). От темпа не зависит: tempo оставлен для вызовов. */
+/* Шаг по умолчанию (новый шаг, двойной щелчок): TIME 100 %, SHAPE 80 (этап 14). */
+static const double STROKE_DEF[2][4] = { { 100, 80, 100, 81 }, { 100, 80, 108, 96 } };
+static const double (*g_stk)[4] = STROKE;      /* чьи удары ждёт my_off / my_vel: заводские или по умолчанию */
 static double my_off(int dir, int n, int k, double tempo, double lim)
 {
+    (void)tempo;
     double x = n > 1 ? (double)k / (n - 1) : 0;
-    double o = STROKE[dir][0] / 1000.0 * tempo / 60.0 * pow(x, pow(2.0, STROKE[dir][1] / 100.0));
+    double o = g_stk[dir][0] / 100.0 * 0.95 * lim * pow(x, pow(2.0, g_stk[dir][1] / 100.0));
     return o < 0.95 * lim ? o : 0.95 * lim;
 }
 static int my_vel(int dir, int n, int k)
 {
     double x = n > 1 ? (double)k / (n - 1) : 0;
-    return (int)floor(STROKE[dir][2] + (STROKE[dir][3] - STROKE[dir][2]) * x + 0.5);
+    return (int)floor(g_stk[dir][2] + (g_stk[dir][3] - g_stk[dir][2]) * x + 0.5);
 }
 
 static int find_on(int key, long long t, int tol)
@@ -242,7 +249,7 @@ static bool bank_eq(const strum_bank *a, const strum_bank *b)
         if (a->slot[s].len != b->slot[s].len) return false;
         for (int k = 0; k < STRUM_STEPS; ++k) {
             const strum_step *x = &a->slot[s].step[k], *y = &b->slot[s].step[k];
-            if (x->type != y->type || x->str != y->str || x->st.time_ms != y->st.time_ms || x->st.shape != y->st.shape ||
+            if (x->type != y->type || x->str != y->str || x->st.time != y->st.time || x->st.shape != y->st.shape ||
                 x->st.start != y->st.start || x->st.end != y->st.end) return false;
         }
     }
@@ -266,9 +273,10 @@ static void test1(double window)
     expect_stroke(what, 70, CH5, 5, STRUM_UP,   3, 1);
     CHECK(count_on(0, 4, 70) == 20, "%s: note-on до 4-й доли %d, ждали 20", what, count_on(0, 4, 70));
     CHECK(count_on(4, 12, 70) == 0, "%s: повтор на 4-й доле и дальше: %d note-on", what, count_on(4, 12, 70));
-    /* интервалы внутри удара вниз растут (SHAPE 20); последняя струна — через TIME 45 мс */
+    /* интервалы внутри удара вниз растут (SHAPE 20); последняя струна — через TIME 19 % окна (0.95 доли) */
     long long t[5]; for (int k = 0; k < 5; ++k) t[k] = g_rec[find_on(CH5[k], (long long)ceil((2 + my_off(0, 5, k, 70, 1)) * SR * 60 / 70), 1)].t;
-    CHECK(llabs(t[4] - t[0] - (long long)(0.045 * SR)) <= 1, "%s: разнос удара %lld сэмплов, ждали %d", what, t[4] - t[0], (int)(0.045 * SR));
+    long long w19 = (long long)(0.19 * 0.95 * SR * 60 / 70);
+    CHECK(llabs(t[4] - t[0] - w19) <= 1, "%s: разнос удара %lld сэмплов, ждали %lld", what, t[4] - t[0], w19);
     CHECK(t[1] - t[0] < t[2] - t[1] && t[2] - t[1] < t[3] - t[2] && t[3] - t[2] < t[4] - t[3], "%s: интервалы не растут", what);
     check_pairs(what);
 }
@@ -307,8 +315,8 @@ static void test3(int release_stops)
     g_g0 = 0;
     char what[64]; snprintf(what, sizeof what, "сц.3 Release Stops %s", release_stops ? "вкл" : "выкл");
     printf("%s\n", what);
-    /* аккорд отпущен через 25 мс: посреди удара вниз (45 мс) */
-    double rel = 0.025 * 70 / 60;
+    /* аккорд отпущен посреди удара вниз: между третьей и четвёртой струной */
+    double rel = (my_off(0, 5, 2, 70, 1) + my_off(0, 5, 3, 70, 1)) / 2;
     ev e[16]; int n = chord_evs(e, 0, CH5, 5, 0.0, rel, 0);
     scen s; scen_init(&s, 70, e, n, 8);
     scen_param(&s, STRUM_P_DIVISION, 1); scen_param(&s, STRUM_P_RELEASE_STOPS, release_stops);
@@ -327,11 +335,12 @@ static void test4(void)
 {
     printf("сц.4 стоп и forget посреди удара\n");
     ev e[16]; int n = chord_evs(e, 0, CH5, 5, 0.0, 4.0, 0);
-    e[n++] = (ev){ 0.03, EV_FORGET, 0, 0, 0, 0 };         /* посреди удара вниз (последняя нота на 0.0525) */
+    double tforget = (my_off(0, 5, 2, 70, 1) + my_off(0, 5, 3, 70, 1)) / 2;   /* посреди удара вниз: 3 струны сыграны */
+    e[n++] = (ev){ tforget, EV_FORGET, 0, 0, 0, 0 };
     scen s; scen_init(&s, 70, e, n, 8);
     scen_param(&s, STRUM_P_DIVISION, 1); scen_param(&s, STRUM_P_GATE, 4);
     run(&s);
-    long long tf = beat_to_sample(70, 0.03);
+    long long tf = beat_to_sample(70, tforget);
     long long bstart = tf / 256 * 256;
     int after = 0, offs = 0, before = 0;
     for (int i = 0; i < g_nrec; ++i) {
@@ -348,7 +357,7 @@ static void test5(void)
 {
     printf("сц.5 параметры и сохранение\n");
     strum_params p; strum_params_defaults(&p);
-    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25 };
+    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25 };
     static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     for (int i = 0; i < STRUM_NPARAMS; ++i) {
         CHECK(p.v[i] == def[i], "дефолт id %u = %g, ждали %g", ids[i], p.v[i], def[i]);
@@ -356,7 +365,8 @@ static void test5(void)
         CHECK(strum_param_index(ids[i]) == i, "индекс id %u", ids[i]);
     }
     for (uint32_t id = 2; id <= 9; ++id) CHECK(strum_param_index(id) == -1, "id %u этапа 1 остался", id);
-    CHECK(strum_param_index(26) == -1 && strum_param_index(0) == -1, "неизвестный id");
+    CHECK(strum_param_index(16) == -1, "id 16 (Hum T в мс) остался");
+    CHECK(strum_param_index(27) == -1 && strum_param_index(0) == -1, "неизвестный id");
     {   /* Start (этап 6): список KEY, 1/16, 1/8, 1/4, BAR; текст туда и обратно */
         char b[32]; double v = -1;
         strum_param_to_text(STRUM_I_START, 4, b, sizeof b);
@@ -364,7 +374,7 @@ static void test5(void)
         CHECK(strum_param_from_text(STRUM_I_START, "1/8", &v) && v == 2, "Start из текста 1/8: %g", v);
         CHECK(strum_param_from_text(STRUM_I_START, "1/16", &v) && v == 1, "Start из текста 1/16: %g", v);
     }
-    CHECK(strum_param_clamp(STRUM_I_SWING, 101) == 100 && strum_param_clamp(STRUM_I_HUM_T, 31) == 30 &&
+    CHECK(strum_param_clamp(STRUM_I_SWING, 101) == 100 && strum_param_clamp(STRUM_I_HUM_T, 21) == 20 &&
           strum_param_clamp(STRUM_I_HUM_V, -1) == 0 && strum_param_clamp(STRUM_I_FOLLOW, 150) == 100, "обрезка живого удара");
     CHECK(strum_param_clamp(STRUM_I_SLOT, 9) == 7 && strum_param_clamp(STRUM_I_SLOT, 2.4) == 2, "обрезка Slot");
     CHECK(strum_param_def_at(STRUM_NPARAMS) == NULL, "таблица длиннее %d", STRUM_NPARAMS);
@@ -481,8 +491,9 @@ static void test_layout(void)
     strum_step x = strum_step_default(STRUM_STEP_X), r = strum_step_default(STRUM_STEP_REST);
     double bpms = 120 / 60000.0;
     int m = strum_step_layout(&d, 6, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len);
-    CHECK(m == 6 && str[0] == 0 && str[5] == 5 && off[0] == 0 && fabs(off[5] - 45 * bpms) < 1e-12 && len == 0.5 &&
-          vel[0] == 100 && vel[5] == 81, "вниз: 6 струн снизу вверх, TIME 45");
+    CHECK(m == 6 && str[0] == 0 && str[5] == 5 && off[0] == 0 && fabs(off[5] - 0.475) < 1e-12 && len == 0.5 &&
+          vel[0] == 100 && vel[5] == 81, "вниз: 6 струн снизу вверх, TIME 100 %% — последняя на краю окна");
+    CHECK(fabs(off[2] - 0.475 * pow(0.4, pow(2.0, 0.8))) < 1e-12, "вниз: SHAPE 80 по умолчанию: %g", off[2]);
     m = strum_step_layout(&u, 6, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len);
     CHECK(m == 6 && str[0] == 5 && str[5] == 0, "вверх: сверху вниз");
     u.str = STRUM_STR_HIGH;
@@ -494,9 +505,18 @@ static void test_layout(void)
     m = strum_step_layout(&x, 6, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len);
     CHECK(m == 6 && fabs(len - 35 * bpms) < 1e-12 && vel[3] == 70, "глушение: 35 мс, одна сила");
     CHECK(strum_step_layout(&r, 6, bpms, 0.475, 0.5, NULL, NULL, str, off, vel, &len) == 0, "пауза — 0 струн");
-    d = strum_step_default(STRUM_STEP_D); d.st.time_ms = 200;
+    d = strum_step_default(STRUM_STEP_D); d.st.time = 50;
     m = strum_step_layout(&d, 6, bpms, 0.2, 0.5, NULL, NULL, str, off, vel, &len);
-    CHECK(off[5] == 0.2, "предел 0.95 держит последнюю струну: %g", off[5]);
+    CHECK(fabs(off[5] - 0.1) < 1e-12, "TIME 50 %% — последняя струна посреди окна: %g", off[5]);
+    /* разброс не выводит струну за окно и раньше старта удара */
+    uint32_t seed = 3; strum_feel f = { 0, 20, 0, &seed };
+    d.st.time = 100;
+    bool in = true;
+    for (int i = 0; i < 200; ++i) {
+        strum_step_layout(&d, 6, bpms, 0.2, 0.5, &f, NULL, str, off, vel, &len);
+        for (int k = 0; k < 6; ++k) if (off[k] < 0 || off[k] > 0.2) in = false;
+    }
+    CHECK(in, "HUM T 20 %%, TIME 100 %%: струны в окне удара");
 }
 
 static void test6(void)
@@ -863,7 +883,7 @@ static void test9(void)
     test9_one("сц.9 стоп", &h, 0, 4 * 24000, true);
 }
 
-/* Удар в мс: разнос одинаков на 70 и 160 BPM; одна нота; 6 нот */
+/* Удар от темпа (этап 14): разнос — та же доля шага на 70 и 160 BPM (в сэмплах — обратно темпу); одна нота; 6 нот */
 static void test14(void)
 {
     static const int ONE[] = { 60 }, CH6[] = { 40, 45, 50, 55, 59, 64 };
@@ -883,7 +903,7 @@ static void test14(void)
             int dir = k % 2, key0 = dir == STRUM_DOWN ? CH6[0] : CH6[5];
             int i0 = find_on(key0, (long long)ceil((4 + k * 0.5) * spb), 1);
             expect_stroke(what, tempo, CH6, 6, dir, 4 + k * 0.5, 0.5);
-            long long want = (long long)(STROKE[dir][0] / 1000.0 * SR);
+            long long want = (long long)(STROKE[dir][0] / 100.0 * 0.95 * 0.5 * spb);
             long long spread = i0 >= 0 ? g_last_on - g_rec[i0].t : -1;
             CHECK(llabs(spread - want) <= 1, "%s: разнос удара %d: %lld сэмплов, ждали %lld", what, k, spread, want);
         }
@@ -892,10 +912,11 @@ static void test14(void)
     }
 }
 
-/* Предел 0.95: 1/16 на 160 BPM — полупериод 46.9 мс, удар вниз 45 мс упирается в 0.95 · 46.9 = 44.5 мс */
+/* Удар от шага (этап 14): 1/16 на 160 BPM — удар занимает ту же долю окна (19 % от 0.95 · 0.125 доли), что и на
+ * медленном бою; в мс (до этапа 14) он упирался в предел. */
 static void test15(void)
 {
-    printf("сц.15 предел 0.95 от времени до следующего удара\n");
+    printf("сц.15 удар — доля окна на быстром шаге\n");
     static const int CH6[] = { 40, 45, 50, 55, 59, 64 };
     ev e[16]; int n = chord_evs(e, 0, CH6, 6, 0, 1, 0);
     scen s; scen_init(&s, 160, e, n, 4); scen_param(&s, STRUM_P_DIVISION, 4);
@@ -903,9 +924,9 @@ static void test15(void)
     g_g0 = 0;
     for (int k = 0; k < 8; ++k) expect_stroke("сц.15", 160, CH6, 6, k % 2, k * 0.125, 0.125);
     double spb = SR * 60 / 160;
-    long long want = (long long)ceil(0.95 * 0.125 * spb);
+    long long want = (long long)ceil(0.19 * 0.95 * 0.125 * spb);
     int i = find_on(64, want, 1);
-    CHECK(i >= 0 && want < (long long)(0.045 * SR), "сц.15: последняя струна не на %lld (45 мс = %d)", want, (int)(0.045 * SR));
+    CHECK(i >= 0, "сц.15: последняя струна не на %lld (19 %% окна)", want);
     CHECK(count_on(0, 1, 160) == 48, "сц.15: note-on %d, ждали 48", count_on(0, 1, 160));
     check_pairs("сц.15");
 }
@@ -1068,11 +1089,13 @@ static void test20(void)
         run(&s);
         g_g0 = 0;
         int want = 0;
+        g_stk = STROKE_DEF;                             /* шаги свои — по умолчанию */
         for (int j = 0; j < 16; ++j) {
             double t = j * 0.5;
             if (t < 3.0) want += expect_step(what, 120, keys, nk, T0[j % 3], S0[j % 3], t, 0.5);
             else         want += expect_step(what, 120, keys, nk, T1[j % 5], S1[j % 5], t, 0.5);
         }
+        g_stk = STROKE;
         CHECK(count_on(0, 10, 120) == want, "%s: note-on %d, ждали %d", what, count_on(0, 10, 120), want);
         check_pairs(what);
     }
@@ -1087,7 +1110,7 @@ static void test21(void)
     static strum_bank bk, r;
     bk = strum_factory_bank;
     bk.slot[5].len = 13;
-    bk.slot[5].step[3] = (strum_step){ STRUM_STEP_X, STRUM_STR_HIGH, { 123, -40, 5, 127 } };
+    bk.slot[5].step[3] = (strum_step){ STRUM_STEP_X, STRUM_STR_HIGH, { 73, -40, 5, 127 } };
     bk.slot[0].step[15] = (strum_step){ STRUM_STEP_D, STRUM_STR_LOW, { 0.5, 99.5, 1, 2 } };
     strum_params p, q; strum_params_defaults(&p); p.v[STRUM_I_SLOT] = 5;
     static uint8_t b[STRUM_STATE_MAX_BYTES];
@@ -1095,25 +1118,28 @@ static void test21(void)
     CHECK(len > 0 && strum_state_load(&q, &r, b, len) && bank_eq(&bk, &r) && q.v[STRUM_I_SLOT] == 5, "круг сохранения банка");
 
     /* своё BANK: 9 слотов; слот 1 — длина 40, шаг 0 = тип X и неизвестное поле 99; слот 2 — длина 0, шагов нет;
-     * слот 3 — шаг 0 только с TIME (тип остаётся заводской); слоты 4-8 — длины заводские; слот 9 пропускается */
+     * слот 3 — шаг 0 только с TIME (тип остаётся заводской); слоты 4-8 — длины заводские; слот 9 пропускается;
+     * слот 2 — шаг 0 со старым TIME в мс (поле 3): по DECISIONS этапа 14 */
     static uint8_t m[1024]; uint8_t *z = m;
     memcpy(z, "STRM", 4); z += 4; z = w32(z, 1);
     z = w32(z, STRUM_STATE_BLOCK_BANK); uint8_t *blen = z; z += 4; uint8_t *body = z;
     z = w32(z, 9);
-    z = w32(z, 40); z = w32(z, 1); z = w32(z, 2); z = w32(z, STRUM_SF_TYPE); z = w64(z, 2); z = w32(z, 99); z = w64(z, 5);
-    z = w32(z, 0); z = w32(z, 0);
+    z = w32(z, 40); z = w32(z, 1); z = w32(z, 3); z = w32(z, STRUM_SF_TYPE); z = w64(z, 2); z = w32(z, 99); z = w64(z, 5);
+    z = w32(z, STRUM_SF_TIME_MS); z = w64(z, 6);         /* старое глушение 6 мс: TIME глушения не пересчитывается */
+    z = w32(z, 0); z = w32(z, 1); z = w32(z, 1); z = w32(z, STRUM_SF_TIME_MS); z = w64(z, 45);
     z = w32(z, 8); z = w32(z, 1); z = w32(z, 1); z = w32(z, STRUM_SF_TIME); z = w64(z, 500);
     for (int sl = 3; sl < 8; ++sl) { z = w32(z, (uint32_t)strum_factory_bank.slot[sl].len); z = w32(z, 0); }
     z = w32(z, 4); z = w32(z, 1); z = w32(z, 1); z = w32(z, STRUM_SF_TIME); z = w64(z, 9);
     w32(blen, (uint32_t)(z - body));
     CHECK(strum_state_load(&q, &r, m, (size_t)(z - m)), "своё BANK читается");
     strum_step x = strum_step_default(STRUM_STEP_X);
-    CHECK(r.slot[0].len == 16 && r.slot[0].step[0].type == STRUM_STEP_X && r.slot[0].step[0].st.time_ms == x.st.time_ms &&
+    CHECK(r.slot[0].len == 16 && r.slot[0].step[0].type == STRUM_STEP_X && r.slot[0].step[0].st.time == x.st.time && x.st.time == 100 &&
           r.slot[0].step[0].st.start == x.st.start, "слот 1: длина %d, шаг 0 тип %d", r.slot[0].len, r.slot[0].step[0].type);
     CHECK(r.slot[0].step[1].type == STRUM_STEP_U, "слот 1, шаг 1 без данных — заводской");
     CHECK(r.slot[1].len == 1, "длина 0 → 1: %d", r.slot[1].len);
-    CHECK(r.slot[2].step[0].type == STRUM_STEP_D && r.slot[2].step[0].st.time_ms == 200, "без поля типа: тип %d, TIME %g (обрезка 200)",
-          r.slot[2].step[0].type, r.slot[2].step[0].st.time_ms);
+    CHECK(r.slot[1].step[0].st.time == STRUM_TEST_OLD_TIME_45, "старое поле TIME 45 мс → %g %%", r.slot[1].step[0].st.time);
+    CHECK(r.slot[2].step[0].type == STRUM_STEP_D && r.slot[2].step[0].st.time == 100, "без поля типа: тип %d, TIME %g (обрезка 100)",
+          r.slot[2].step[0].type, r.slot[2].step[0].st.time);
     CHECK(bank_eq(&(strum_bank){ { r.slot[0], r.slot[1], r.slot[2], strum_factory_bank.slot[3], strum_factory_bank.slot[4],
           strum_factory_bank.slot[5], strum_factory_bank.slot[6], strum_factory_bank.slot[7] } }, &r), "слоты 4-8 заводские");
     CHECK(q.v[STRUM_I_SLOT] == 0, "без PARAMS — Slot по умолчанию");
@@ -1134,7 +1160,7 @@ static void fill(strum_bank *b, int c)
         b->slot[s].len = c;
         for (int k = 0; k < STRUM_STEPS; ++k) {
             strum_step *t = &b->slot[s].step[k];
-            t->type = t->str = c; t->st.time_ms = t->st.shape = t->st.start = t->st.end = c;
+            t->type = t->str = c; t->st.time = t->st.shape = t->st.start = t->st.end = c;
         }
     }
 }
@@ -1162,7 +1188,7 @@ static void test22(void)
             if (b->slot[s].len != c) ok = false;
             for (int k = 0; k < STRUM_STEPS && ok; ++k) {
                 const strum_step *t = &b->slot[s].step[k];
-                if (t->type != c || t->str != c || t->st.time_ms != c || t->st.shape != c || t->st.start != c || t->st.end != c) ok = false;
+                if (t->type != c || t->str != c || t->st.time != c || t->st.shape != c || t->st.start != c || t->st.end != c) ok = false;
             }
         }
         if (!ok) torn++;
@@ -1184,7 +1210,8 @@ static void test22(void)
 static double st_off(const strum_stroke *st, int n, int k, double tempo, double lim)
 {
     double x = n > 1 ? (double)k / (n - 1) : 0;
-    double o = st->time_ms / 1000.0 * tempo / 60.0 * pow(x, pow(2.0, st->shape / 100.0));
+    (void)tempo;
+    double o = st->time / 100.0 * 0.95 * lim * pow(x, pow(2.0, st->shape / 100.0));
     return o < 0.95 * lim ? o : 0.95 * lim;
 }
 static double st_vel(const strum_stroke *st, int n, int k)
@@ -1237,8 +1264,8 @@ static void test23(void)
     }
 }
 
-/* Swing на рисунке из 3 шагов (D U D) с TIME 200 мс, больше 2/3 полупериода: оттяжка — по общему счётчику
- * (шаги 1, 3, 5…: U, D, U…), а не по шагу рисунка; предел 0.95 — от настоящего времени до следующего удара. */
+/* Swing на рисунке из 3 шагов (D U D) с TIME 100 %: оттяжка — по общему счётчику (шаги 1, 3, 5…: U, D, U…), а не
+ * по шагу рисунка; окно удара — 0.95 от настоящего времени до следующего удара. */
 static void test24(void)
 {
     static strum_bank bk;
@@ -1247,10 +1274,10 @@ static void test24(void)
     bk.slot[0].step[0] = strum_step_default(STRUM_STEP_D);
     bk.slot[0].step[1] = strum_step_default(STRUM_STEP_U);
     bk.slot[0].step[2] = strum_step_default(STRUM_STEP_D);
-    for (int k = 0; k < 3; ++k) bk.slot[0].step[k].st.time_ms = 200;
+    for (int k = 0; k < 3; ++k) bk.slot[0].step[k].st.time = 100;
     for (int v = 0; v < 2; ++v) {
         double sw = v ? 100 : 60;
-        char what[64]; snprintf(what, sizeof what, "сц.24 swing %.0f, рисунок DUD, TIME 200", sw);
+        char what[64]; snprintf(what, sizeof what, "сц.24 swing %.0f, рисунок DUD, TIME 100 %%", sw);
         printf("%s\n", what);
         ev e[16]; int n = chord_evs(e, 0, C6, 6, 0, 4, 0);
         scen s; scen_init(&s, 120, e, n, 6); scen_param(&s, STRUM_P_DIVISION, 3); scen_param(&s, STRUM_P_SWING, sw);
@@ -1279,10 +1306,10 @@ static void test25(void)
 {
     static rec a[8192];
     for (int v = 0; v < 2; ++v) {
-        double ht = v ? 30 : 12, hv = v ? 40 : 20;
-        int div = v ? 4 : 2;                           /* 1/16 на 120: полупериод 62.5 мс, Hum T 30 упирается в предел */
+        double ht = v ? 20 : 8, hv = v ? 40 : 20;   /* Hum T — ± % окна удара (этап 14) */
+        int div = v ? 4 : 2;                           /* 1/16 на 120: Hum T 20 % упирается в край окна у первой и последней струны */
         double step = v ? 0.125 : 0.5;
-        char what[64]; snprintf(what, sizeof what, "сц.25 humanize %.0f мс, %.0f, полупериод %.3f", ht, hv, step);
+        char what[64]; snprintf(what, sizeof what, "сц.25 humanize %.0f %%, %.0f, полупериод %.3f", ht, hv, step);
         printf("%s\n", what);
         ev e[16]; int n = chord_evs(e, 0, C6, 6, 0, 4, 0);
         scen s; scen_init(&s, 120, e, n, 6); scen_param(&s, STRUM_P_DIVISION, div); scen_param(&s, STRUM_P_GATE, 0.5);
@@ -1310,7 +1337,7 @@ static void test25(void)
         check_pairs(what);
         int strokes = (int)(4 / step + 0.5), want = strokes * 6;
         CHECK(count_on(0, 6, 120) == want, "%s: note-on %d, ждали %d", what, count_on(0, 6, 120), want);
-        double spb = SR * 60 / 120, tol = ht / 1000.0 * SR + 1;
+        double spb = SR * 60 / 120, tol = ht / 100.0 * 0.95 * step * spb + 1;
         int moved = 0, revel = 0, bad_t = 0, bad_v = 0;
         for (int j = 0; j < strokes; ++j) {
             const strum_step *sp = &strum_factory_bank.slot[0].step[j & 1];
@@ -1701,8 +1728,9 @@ static const strum_hit *hit_of(int kind, uint32_t id)
 static void test33(void)
 {
     printf("сц.33 записи ударов для окна\n");
-    /* Release Stops: отпущен через 25 мс посреди удара вниз — отмена удара 1 в сэмпл отпускания, 2 струны не сыграны */
-    double rel = 0.025 * 70 / 60;
+    /* Release Stops: отпущен посреди удара вниз (между 3-й и 4-й струной) — отмена удара 1 в сэмпл отпускания, 2 струны
+     * не сыграны */
+    double rel = (my_off(0, 5, 2, 70, 1) + my_off(0, 5, 3, 70, 1)) / 2;
     ev e[40]; int n = chord_evs(e, 0, CH5, 5, 0.0, rel, 0);
     scen sc; scen_init(&sc, 70, e, n, 4);
     scen_param(&sc, STRUM_P_DIVISION, 1);

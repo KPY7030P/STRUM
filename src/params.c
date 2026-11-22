@@ -25,7 +25,7 @@ static const strum_param_def k_params[STRUM_NPARAMS] = {   /* порядок —
     { STRUM_P_SLOT,          "Slot",           STRUM_PK_ENUM,     0,   7,   0 },   /* пункт 0…7 = слот 1…8 */
     /* живой удар (этап 5), диапазоны — макет v4 */
     { STRUM_P_SWING,         "Swing",          STRUM_PK_FLOAT,    0, 100,   0 },   /* %, 100 = триоль */
-    { STRUM_P_HUM_T,         "Hum T",          STRUM_PK_FLOAT,    0,  30,   0 },   /* ± мс */
+    { STRUM_P_HUM_T,         "Hum T",          STRUM_PK_FLOAT,    0,  20,   0 },   /* ± % окна удара */
     { STRUM_P_HUM_V,         "Hum V",          STRUM_PK_FLOAT,    0,  40,   0 },   /* ± сила */
     { STRUM_P_FOLLOW,        "Follow",         STRUM_PK_FLOAT,    0, 100,   0 },   /* % */
     { STRUM_P_START,         "Start",          STRUM_PK_ENUM,     0,   4,   0 },   /* KEY, 1/16, 1/8, 1/4, BAR */
@@ -106,7 +106,7 @@ void strum_param_to_text(int index, double v, char *buf, size_t cap)
     case STRUM_P_SLOT:          snprintf(buf, cap, "%d", (int)v + 1); break;
     case STRUM_P_SWING:
     case STRUM_P_FOLLOW:        snprintf(buf, cap, "%.0f %%", v); break;
-    case STRUM_P_HUM_T:         snprintf(buf, cap, "%.1f ms", v); break;
+    case STRUM_P_HUM_T:         snprintf(buf, cap, "%.1f %%", v); break;
     case STRUM_P_START:         snprintf(buf, cap, "%s", strum_start_names[(int)v]); break;
     default:
         if (d->kind == STRUM_PK_INT) snprintf(buf, cap, "%d", (int)v);
