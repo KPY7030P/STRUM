@@ -28,7 +28,7 @@ static void h_nop(const clap_host_t *h) { (void)h; }
 static const clap_host_t host = { CLAP_VERSION_INIT, NULL, "strum-test", "", "", "0", h_ext, h_nop, h_nop, h_nop };
 
 /* ---------- входные события ---------- */
-typedef union { clap_event_header_t h; clap_event_note_t n; clap_event_param_value_t p; } any_ev;
+typedef union { clap_event_header_t h; clap_event_note_t n; clap_event_param_value_t p; clap_event_midi_t m; } any_ev;
 #define MAXIN 256
 static any_ev in_buf[MAXIN]; static uint32_t in_n;
 static uint32_t in_size(const clap_input_events_t *l) { (void)l; return in_n; }
@@ -52,13 +52,34 @@ static void push_param(uint32_t t, clap_id id, double v)
     p->param_id = id; p->note_id = -1; p->port_index = -1; p->channel = -1; p->key = -1; p->value = v;
 }
 
+static void push_midi(uint32_t t, uint8_t st, uint8_t d1, uint8_t d2)
+{
+    clap_event_midi_t *m = &in_buf[in_n++].m;
+    memset(m, 0, sizeof *m);
+    m->header.size = sizeof *m; m->header.time = t; m->header.type = CLAP_EVENT_MIDI;
+    m->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    m->data[0] = st; m->data[1] = d1; m->data[2] = d2;
+}
+
 /* ---------- выход ---------- */
 typedef struct { long long t; int on, key; double vel; int ch; } rec;
 static rec g_rec[16384]; static int g_nrec;
+typedef struct { long long t; uint8_t d[3]; int seq; } mrec;   /* MIDI насквозь; seq — номер среди всех событий выхода */
+static mrec g_mrec[1024]; static int g_nmrec, g_seq;
+static int g_rec_seq[16384];
 static long long block_start; static int last_time;
 static bool out_push(const clap_output_events_t *l, const clap_event_header_t *e)
 {
     (void)l;
+    if (e->type == CLAP_EVENT_MIDI) {
+        const clap_event_midi_t *m = (const void *)e;
+        CHECK((int)e->time >= last_time, "MIDI на выходе не по времени: %u после %d", e->time, last_time);
+        last_time = (int)e->time;
+        if (g_nmrec < 1024) g_mrec[g_nmrec++] = (mrec){ block_start + e->time, { m->data[0], m->data[1], m->data[2] }, g_seq };
+        g_seq++;
+        return true;
+    }
+    if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) g_rec_seq[g_nrec < 16384 ? g_nrec : 0] = g_seq++;
     if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) {
         const clap_event_note_t *n = (const void *)e;
         CHECK((int)e->time >= last_time, "выход не по времени: %u после %d", e->time, last_time);
@@ -84,7 +105,8 @@ static void kill(const clap_plugin_t *p) { p->stop_processing(p); p->deactivate(
 
 /* Сценарий: события (доля, тип, высота/id, значение); hook — что сделать перед блоком с этим сэмплом. */
 typedef struct { double beat; int kind; int key; double v; } sev;   /* kind: 0 on, 1 off, 2 param, 3 deactivate+activate,
-                                                                       4 стоп транспорта, 5 транспорта нет (NULL) */
+                                                                       4 стоп транспорта, 5 транспорта нет (NULL),
+                                                                       6 MIDI: key = статус | data1 << 8, v = data2 */
 static long long b2s(double tempo, double b) { return (long long)floor(b * SR * 60.0 / tempo + 0.5); }
 
 static void run(const clap_plugin_t *p, double tempo, const sev *ev, int nev, double beats, uint32_t bs)
@@ -99,7 +121,7 @@ static void run(const clap_plugin_t *p, double tempo, const sev *ev, int nev, do
     clap_process_t pr; memset(&pr, 0, sizeof pr);
     pr.transport = &tr; pr.audio_outputs = &ob; pr.audio_outputs_count = 1;
     pr.in_events = &in_ev; pr.out_events = &out_ev; pr.steady_time = -1;
-    g_nrec = 0;
+    g_nrec = 0; g_nmrec = 0; g_seq = 0;
     long long total = b2s(tempo, beats);
     int ei = 0;
     for (long long at = 0; at < total; at += bs) {
@@ -110,6 +132,7 @@ static void run(const clap_plugin_t *p, double tempo, const sev *ev, int nev, do
             else if (ev[ei].kind == 1) push_note(CLAP_EVENT_NOTE_OFF, (uint32_t)(t - at), ev[ei].key, 0);
             else if (ev[ei].kind == 2) push_param((uint32_t)(t - at), (clap_id)ev[ei].key, ev[ei].v);
             else if (ev[ei].kind == 3) { p->stop_processing(p); p->deactivate(p); p->activate(p, SR, 1, 4096); p->start_processing(p); }
+            else if (ev[ei].kind == 6) push_midi((uint32_t)(t - at), (uint8_t)(ev[ei].key & 0xFF), (uint8_t)(ev[ei].key >> 8), (uint8_t)ev[ei].v);
             else if (ev[ei].kind == 4) tr.flags &= ~(uint32_t)(CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE);
             else pr.transport = NULL;
             ei++;
@@ -495,6 +518,48 @@ int main(int argc, char **argv)
         kill(q);
         CHECK(ons_in(120, 0, 1) == 10, "velocity 0: note-on %d, ждали 10 (вниз и вверх)", ons_in(120, 0, 1));
         check_pairs("velocity 0");
+    }
+
+    /* этап 12: CC и колесо насквозь — с тем же временем, что на входе, и раньше нот в одном сэмпле; окно аккорда
+     * (10 мс) задерживает ноты, но не CC. Блоки 256 и 333: рампа CC1 переходит границы блоков. */
+    printf("CC и pitch bend насквозь\n");
+    for (int w = 0; w < 2; ++w) for (int bi = 0; bi < 2; ++bi) {
+        static const uint32_t bss[2] = { 256, 333 };
+        sev me[64]; int mn = 0;
+        if (w) me[mn++] = (sev){ 0, 2, 11, 10 };                 /* Chord Window 10 мс */
+        me[mn++] = (sev){ 0, 6, 0xB0 | (64 << 8), 127 };        /* педаль в сэмпле первой ноты */
+        mn = chord(me, mn, 0, 2, 0.8);
+        for (int k = 0; k < 8; ++k) me[mn++] = (sev){ 0.1 + 0.1 * k, 6, 0xB0 | (1 << 8), 16 * k + 15 };   /* CC1 */
+        me[mn++] = (sev){ 1.0, 6, 0xE3 | (0 << 8), 96 };        /* колесо вверх, канал 4, в сэмпле удара */
+        me[mn++] = (sev){ 1.37, 6, 0xE3 | (127 << 8), 127 };
+        me[mn++] = (sev){ 1.5, 6, 0xD0 | (90 << 8), 0 };        /* channel aftertouch */
+        me[mn++] = (sev){ 1.9, 6, 0xB0 | (64 << 8), 0 };
+        /* сортировка по доле (chord кладёт ноты пачкой) */
+        for (int i = 1; i < mn; ++i) for (int j = i; j > 0 && me[j].beat < me[j - 1].beat; --j) { sev t = me[j]; me[j] = me[j - 1]; me[j - 1] = t; }
+        const clap_plugin_t *q = make();
+        run(q, 120, me, mn, 4, bss[bi]);
+        kill(q);
+        char what[64]; snprintf(what, sizeof what, "CC насквозь (окно %d мс, блок %u)", w ? 10 : 0, bss[bi]);
+        int want = 0, okt = 0;
+        for (int i = 0; i < mn; ++i) if (me[i].kind == 6) {
+            want++;
+            long long t = b2s(120, me[i].beat);
+            for (int j = 0; j < g_nmrec; ++j)
+                if (g_mrec[j].t == t && g_mrec[j].d[0] == (me[i].key & 0xFF) && g_mrec[j].d[1] == (me[i].key >> 8) &&
+                    g_mrec[j].d[2] == (uint8_t)me[i].v) { okt++; break; }
+        }
+        CHECK(g_nmrec == want && okt == want, "%s: MIDI на выходе %d, на своих сэмплах %d, ждали %d", what, g_nmrec, okt, want);
+        /* в одном сэмпле CC раньше нот: педаль на сэмпле 0 первой ноты */
+        int bad = 0;
+        for (int j = 0; j < g_nmrec; ++j)
+            for (int i = 0; i < g_nrec; ++i)
+                if (g_rec[i].t == g_mrec[j].t && g_rec_seq[i] < g_mrec[j].seq) bad++;
+        int same = 0;
+        for (int i = 0; i < g_nrec; ++i) if (g_rec[i].on && g_rec[i].t == 0) same++;
+        CHECK(bad == 0 && (w || same >= 1), "%s: нот раньше CC в том же сэмпле %d, нот на сэмплах CC %d", what, bad, same);
+        if (w) { long long first = -1; for (int i = 0; i < g_nrec; ++i) if (g_rec[i].on) { first = g_rec[i].t; break; }
+                 CHECK(first >= 470 && first <= 490, "%s: первая нота в %lld, ждали ~480 (окно 10 мс)", what, first); }
+        check_pairs(what);
     }
 
     /* круг сохранения: крайние значения через flush, save, новый экземпляр, load */
