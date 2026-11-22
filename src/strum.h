@@ -32,7 +32,7 @@ typedef struct {
     bool     on;
     int16_t  ch, key;
     float    vel;          /* 0..1 */
-    bool     thru;         /* note-on сквозной ноты (Thru, этап 15): удара нет, окно её не рисует */
+    bool     thru;         /* note-on сквозной ноты (Thru, этап 15): удара нет; читает core_test */
 } strum_out;
 
 typedef struct { double beat; int16_t ch, key; float vel; double gate; } strum_pending;
