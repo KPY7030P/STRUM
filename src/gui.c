@@ -101,7 +101,7 @@ typedef struct { cellref r; int x, y, w, h; bool off; const char *label; } cellb
 #define MAX_CELLS 8
 
 /* ---------- элементы под мышью ---------- */
-enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO };   /* E_IO: 0 дискета, 1 папка */
+enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO, E_THRU };   /* E_IO: 0 дискета, 1 папка; E_THRU — логотип */
 typedef struct { int kind, i; cellref r; } elem;
 
 struct strum_gui {
@@ -551,7 +551,11 @@ static bool hov(strum_gui *g, int kind, int i) { return g->hover.kind == kind &&
 static void draw_header(strum_gui *g)
 {
     char buf[16];
-    text("STRUM", 8, 5, C_TEXT, 2);
+    /* логотип — кнопка Thru (этап 15): STRUM — бой, THRU — ноты насквозь (ячейка «выключено») */
+    bool thru = P(g, STRUM_I_THRU) >= 0.5, th = hov(g, E_THRU, 0);
+    if (thru) fill(4, 3, 64, 18, C_CELL);
+    if (th) rim(4, 3, 64, 18, C_RIM);
+    text(thru ? "THRU" : "STRUM", 8, 5, thru && !th ? C_LABEL : C_TEXT, 2);
     bool dh = hov(g, E_DIV, 0);
     fill(DVX, DVY, DVW, DVH, C_CELL);
     if (dh || g->menu) rim(DVX, DVY, DVW, DVH, g->menu ? C_TEXT : C_RIM);
@@ -800,6 +804,7 @@ static elem hit(strum_gui *g, int x, int y)
     }
     if (in(x, y, DVX, DVY, DVW, DVH)) { e.kind = E_DIV; return e; }
     if (in(x, y, RELX, 3, 18, 18)) { e.kind = E_REL; return e; }
+    if (in(x, y, 4, 3, 64, 18)) { e.kind = E_THRU; return e; }
     for (int i = 0; i < STRUM_SLOTS; ++i) if (in(x, y, SLOTX + 18 * i, 3, 16, 18)) { e.kind = E_SLOT; e.i = i; return e; }
     for (int i = 0; i < 2; ++i) if (in(x, y, IOX + 18 * i, 3, 16, 18)) { e.kind = E_IO; e.i = i; return e; }
     int len = pat_len(cur_pat(g));
@@ -881,6 +886,10 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
         break;
     case E_ITEM: snprintf(buf, cap, "DIVISION %s", strum_division_names[e->i]); break;
     case E_IO: snprintf(buf, cap, "%s", e->i ? "LOAD BANK FROM A FILE" : "SAVE BANK OF 8 SLOTS TO A FILE"); break;
+    case E_THRU:
+        snprintf(buf, cap, "%s", P(g, STRUM_I_THRU) >= 0.5 ? "THRU - NOTES PASS UNCHANGED. CLICK TO STRUM"
+                                                          : "STRUM ON - CLICK TO PASS NOTES THROUGH UNCHANGED");
+        break;
     case E_REL:
         snprintf(buf, cap, "%s", P(g, STRUM_I_RELEASE_STOPS) >= 0.5 ? "RELEASE STOPS ON: LETTING GO CANCELS UNPLAYED STRINGS"
                                                                    : "RELEASE STOPS OFF: THE STARTED STROKE PLAYS TO THE END");
@@ -1191,6 +1200,7 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
     switch (e.kind) {
     case E_DIV: g->menu = true; redraw(g); break;
     case E_REL: edit_once(g, STRUM_I_RELEASE_STOPS, P(g, STRUM_I_RELEASE_STOPS) >= 0.5 ? 0 : 1); break;
+    case E_THRU: edit_once(g, STRUM_I_THRU, P(g, STRUM_I_THRU) >= 0.5 ? 0 : 1); break;
     case E_IO: bank_file(g, e.i == 0); break;
     case E_SLOT:
         if (e.i == slot) break;

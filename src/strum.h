@@ -32,6 +32,7 @@ typedef struct {
     bool     on;
     int16_t  ch, key;
     float    vel;          /* 0..1 */
+    bool     thru;         /* note-on сквозной ноты (Thru, этап 15): удара нет, окно её не рисует */
 } strum_out;
 
 typedef struct { double beat; int16_t ch, key; float vel; double gate; } strum_pending;
@@ -77,6 +78,8 @@ typedef struct {
 
     bool          release_pending;  /* Chord Change «продолжать»: всё отпущено, решается в конце сэмпла */
     bool          kill_sounding;    /* после forget: погасить звучащее в начале следующего блока */
+    bool          thru;             /* Thru (этап 15) действует: ноты насквозь; сверяется с params на начале блока и
+                                     * после параметров каждого сэмпла */
 
     /* окно (этап 11): записи ударов; вызывающий забирает их после блока и обнуляет nhit */
     strum_hit     hit[STRUM_MAX_HITS];
@@ -86,6 +89,8 @@ typedef struct {
     double        samples;          /* сэмплов до начала следующего блока (счётчик ядра, только растёт) */
     double        blk_sample;       /* начало текущего блока по счётчику */
     uint32_t      evt_x;            /* сэмпл блока, события которого сейчас разбираются */
+    bool          emit_thru;        /* emit: идут note-on сквозных нот */
+    bool          emit_now;         /* emit: событие входа (Thru) — ровно в сэмпл evt_x, без округления долей */
 
     /* выход текущего блока */
     strum_out    *out;

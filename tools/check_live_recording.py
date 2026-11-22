@@ -12,7 +12,7 @@
 кода плагина): рисунки слотов (вниз, вверх, глушение, пауза, часть струн), кривая TIME + SHAPE (доли окна удара), сила
 START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»), swing, follow,
 Start (первый удар по сетке транспорта), генератор аккордов (Mode TYPE / SCALE, Voice GTR / PIANO,
-Voice Input).
+Voice Input), Thru (этап 15: ноты насквозь; вход и выход гасят звучащее, держимый аккорд — заново).
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
 допуск — один блок Live (--block, сэмплов) на шестнадцатой со ступенью и на рампе.
@@ -154,7 +154,8 @@ def simulate(quant=None):
     order = [0]
     sounding = {}               # key → индекс в notes
     notes = []                  # [on, key, vel, off]
-    st = dict(running=False, next=None, grid=None, no=0, win=None, g0=None, pend=[])
+    st = dict(running=False, next=None, grid=None, no=0, win=None, g0=None, pend=[], thru=False)
+    INF = float('inf')          # сквозная нота (Thru) гаснет своим note-off
 
     def step():
         return S.DIVISION_LOOP[int(params[1])] / 2
@@ -211,11 +212,29 @@ def simulate(quant=None):
         st['win'] = None; st['running'] = False
         if params[10] >= 0.5: st['pend'] = []
 
+    def open_window(t):         # окно сбора аккорда от нажатия в t
+        st['g0'] = start_point(t)
+        st['win'] = max(st['g0'], t + F(params[11]) / 1000 * tempo(t) / 60)
+
+    def sync_thru(t):           # Thru вкл/выкл в t: звучащее гаснет; держимый аккорд — насквозь или бой с t
+        want = params[27] >= 0.5
+        if want == st['thru']: return
+        st['thru'] = want
+        for key, i in list(sounding.items()):
+            notes[i][3] = t
+        sounding.clear()
+        st['pend'] = []; st['running'] = False; st['win'] = None
+        if not held: return
+        if want:
+            for key, _, vel in held: note_on(t, key, vel, INF, 0, 0)
+        else:
+            open_window(t)
+
     def advance(to):            # всё строго раньше to
         while True:
             cand = []
             for key, i in sounding.items():
-                cand.append((float(notes[i][3]), 0, key))
+                if notes[i][3] != INF: cand.append((float(notes[i][3]), 0, key))
             if st['win'] is not None: cand.append((float(st['win']), 1, None))
             if st['running']: cand.append((float(st['next']), 2, None))
             if st['pend']: cand.append((st['pend'][0][0], 3, None))
@@ -244,15 +263,20 @@ def simulate(quant=None):
         ons = [e for e in evs if e[1] == 'on']
         offs2 = [e for e in evs if e[1] == 'off' and e[2] not in held_before]
         released = False        # Chord Change Continue: «всё отпущено» решается после всех событий момента
-        for group in (offs1, ons, offs2):
+        for gi, group in enumerate((offs1, ons, offs2)):
+            if gi == 1: sync_thru(t)    # после note-off нот, нажатых раньше, до note-on
             for _, typ, key, vel in group:
                 if typ == 'on':
                     held[:] = [h for h in held if h[0] != key]; held.append((key, order[0], vel)); order[0] += 1
-                    if not st['running'] and st['win'] is None:
-                        st['g0'] = start_point(t)
-                        st['win'] = max(st['g0'], t + F(params[11]) / 1000 * tempo(t) / 60)
+                    if st['thru']:
+                        note_on(t, key, vel, INF, 0, 0)
+                    elif not st['running'] and st['win'] is None:
+                        open_window(t)
                 else:
                     held[:] = [h for h in held if h[0] != key]
+                    if st['thru']:
+                        if key in sounding: notes[sounding.pop(key)][3] = t
+                        continue
                     if not held:
                         if params[13] >= 0.5: released = True
                         else: stop_all()

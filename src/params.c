@@ -36,6 +36,7 @@ static const strum_param_def k_params[STRUM_NPARAMS] = {   /* порядок —
     { STRUM_P_SCALE,         "Scale",          STRUM_PK_ENUM,     0,   1,   0 },   /* MAJ MIN */
     { STRUM_P_VOICE,         "Voice",          STRUM_PK_ENUM,     0,   1,   0 },   /* GTR PIANO */
     { STRUM_P_VOICE_INPUT,   "Voice Input",    STRUM_PK_ENUM,     0,   1,   0 },   /* AS PLAYED, VOICED */
+    { STRUM_P_THRU,          "Thru",           STRUM_PK_BOOL,     0,   1,   0 },   /* этап 15: 1 — ноты насквозь */
 };
 
 static const char *const k_mode_names[3] = { "OFF", "TYPE", "SCALE" };
@@ -99,6 +100,7 @@ void strum_param_to_text(int index, double v, char *buf, size_t cap)
     if (names) { snprintf(buf, cap, "%s", names[(int)v]); return; }
     switch (d->id) {
     case STRUM_P_DIVISION:      snprintf(buf, cap, "%s", strum_division_names[(int)v]); break;
+    case STRUM_P_THRU:
     case STRUM_P_RELEASE_STOPS: snprintf(buf, cap, "%s", v >= 0.5 ? "On" : "Off"); break;
     case STRUM_P_CHORD_WINDOW:  snprintf(buf, cap, "%.1f ms", v); break;
     case STRUM_P_GATE:          snprintf(buf, cap, "%.2f", v); break;
@@ -146,7 +148,7 @@ bool strum_param_from_text(int index, const char *s, double *out)
         }
         return false;
     }
-    if (d->id == STRUM_P_RELEASE_STOPS) {
+    if (d->id == STRUM_P_RELEASE_STOPS || d->id == STRUM_P_THRU) {
         if (!strncmp(s, "On", 2) || !strncmp(s, "on", 2) || *s == '1') { *out = 1; return true; }
         if (!strncmp(s, "Off", 3) || !strncmp(s, "off", 3) || *s == '0') { *out = 0; return true; }
         return false;

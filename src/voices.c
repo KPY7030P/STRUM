@@ -51,6 +51,12 @@ void voices_off_at(strum_voices *vs, int which, double beat, strum_emit_fn emit,
     remove_voice(vs, which);
 }
 
+void voices_off_key(strum_voices *vs, double beat, int ch, int key, strum_emit_fn emit, void *ctx)
+{
+    if (ch < 0 || ch > 15 || key < 0 || key > 127) return;
+    voices_off_at(vs, vs->idx[ch][key], beat, emit, ctx);
+}
+
 void voices_all_off(strum_voices *vs, double beat, strum_emit_fn emit, void *ctx)
 {
     while (vs->n > 0) voices_off_at(vs, vs->n - 1, beat, emit, ctx);
