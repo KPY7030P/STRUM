@@ -2,6 +2,7 @@
 # Сборка в Docker (MinGW): build/out/*.clap, *.vst3, build/tests/*.exe. Интернет не нужен.
 set -e
 cd "$(dirname "$0")/.."
+sh tools/apply_patches.sh   # сборка только с нашими патчами третьих библиотек
 ROOT="$(pwd -W 2>/dev/null || pwd)"
 MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT:/src" -w /src strum-build sh -c '
   set -e
