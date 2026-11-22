@@ -1168,6 +1168,89 @@ static void t_lane(inst *x)
     process(x->p, 64);
 }
 
+/* ---------- VST3: клавиши ввода числа через onKeyDown обёртки (patches/clap-wrapper/gui-key.patch) ----------
+ * Live отдаёт клавиши виду плагина только через IPlugView::onKeyDown. Сборка без патча обёртки (third_party без
+ * gui-key.patch) молча отвечает «не моё» — так было в Live после этапа 9. Тест грузит настоящий STRUM.vst3 и зовёт
+ * onKeyDown как хост: интерфейсы VST3 из C — таблицы методов по номерам (pluginterfaces: funknown.h, ipluginbase.h,
+ * ivsteditcontroller.h, iplugview.h). Значение, которое ставит ввод, проверено выше (t_entry, сторона плагина). */
+typedef int32_t tresult;
+#define VT(o, i) ((*(void ***)(o))[i])
+static tresult __stdcall ctx_qi(void *self, const char *iid, void **obj) { (void)self; (void)iid; *obj = NULL; return (tresult)0x80004002L; }
+static uint32_t __stdcall ctx_ref(void *self) { (void)self; return 1; }
+static void *ctx_vt[3] = { (void *)ctx_qi, (void *)ctx_ref, (void *)ctx_ref };
+static struct { void **vt; } g_ctx = { ctx_vt };
+/* IID IEditController DCD7BBE3-7742448D-A874AACC-979C759E в порядке байтов COM (Windows) */
+static const char k_iid_ec[16] = { (char)0xE3, (char)0xBB, (char)0xD7, (char)0xDC, 0x42, 0x77, (char)0x8D, 0x44,
+                                   (char)0xA8, 0x74, (char)0xAA, (char)0xCC, (char)0x97, (char)0x9C, 0x75, (char)0x9E };
+typedef struct { char cid[16]; int32_t card; char category[32]; char name[64]; } pclassinfo;
+
+static void t_vst3_keys(const char *clap_path)
+{
+    printf("17. VST3: клавиши через onKeyDown\n");
+    char path[MAX_PATH];
+    snprintf(path, sizeof path, "%s", clap_path);
+    char *dot = strrchr(path, '.');
+    if (dot) strcpy(dot, ".vst3");
+    HMODULE m = LoadLibraryA(path);
+    CHECK(m != NULL, "нет %s", path);
+    if (!m) return;
+    typedef void *(__stdcall *getf)(void);
+    getf gf = (getf)(void *)GetProcAddress(m, "GetPluginFactory");
+    void *fac = gf ? gf() : NULL;
+    CHECK(fac != NULL, "GetPluginFactory");
+    if (!fac) return;
+    int32_t n = ((int32_t(__stdcall *)(void *))VT(fac, 4))(fac);
+    pclassinfo ci; int found = -1;
+    for (int32_t i = 0; i < n && found < 0; ++i)
+        if (((tresult(__stdcall *)(void *, int32_t, pclassinfo *))VT(fac, 5))(fac, i, &ci) == 0 &&
+            !strcmp(ci.category, "Audio Module Class")) found = i;
+    CHECK(found >= 0, "класс Audio Module в фабрике");
+    if (found < 0) return;
+    void *ec = NULL;
+    tresult r = ((tresult(__stdcall *)(void *, const char *, const char *, void **))VT(fac, 6))(fac, ci.cid, k_iid_ec, &ec);
+    CHECK(r == 0 && ec, "createInstance IEditController: %d", (int)r);
+    if (!ec) return;
+    CHECK(((tresult(__stdcall *)(void *, void *))VT(ec, 3))(ec, &g_ctx) == 0, "initialize");
+    void *view = ((void *(__stdcall *)(void *, const char *))VT(ec, 17))(ec, "editor");
+    CHECK(view != NULL, "createView");
+    if (view) {
+        HWND parent = make_parent();
+        CHECK(((tresult(__stdcall *)(void *, void *, const char *))VT(view, 4))(view, parent, "HWND") == 0, "attached");
+        pump();
+        inst v;
+        memset(&v, 0, sizeof v);
+        v.wnd = FindWindowExA(parent, NULL, "STRUMWindow", NULL);
+        CHECK(v.wnd != NULL, "окно STRUM в виде VST3");
+        if (v.wnd) {
+            RECT rc; GetClientRect(v.wnd, &rc);
+            v.s = rc.right / W > 0 ? rc.right / W : 1;
+            typedef tresult(__stdcall *keyf)(void *, uint16_t, int16_t, int16_t);
+            keyf kd = (keyf)VT(view, 7);
+            enum { K_BACK = 1, K_RETURN = 4, K_ESCAPE = 6 };   /* pluginterfaces/base/keycodes.h */
+            CHECK(kd(view, '5', 0, 0) != 0, "без ввода клавиша остаётся хосту");
+            box tb = cell_box(0, 6);
+            rclick(&v, cx(tb), cy(tb));
+            CHECK(kd(view, '1', 0, 0) == 0, "цифра '1' взята");
+            CHECK(kd(view, '2', 0, 0) == 0, "цифра '2' взята");
+            CHECK(kd(view, 0, K_BACK, 0) == 0, "Backspace взят");
+            CHECK(kd(view, '7', 0, 0) == 0, "цифра '7' взята");
+            CHECK(kd(view, 0, K_RETURN, 0) == 0, "Enter взят");
+            CHECK(kd(view, '3', 0, 0) != 0, "после Enter клавиша снова хоста");
+            rclick(&v, cx(tb), cy(tb));
+            CHECK(kd(view, '9', 0, 0) == 0, "цифра в новом вводе");
+            CHECK(kd(view, 0, K_ESCAPE, 0) == 0, "Esc взят");
+            CHECK(kd(view, '9', 0, 0) != 0, "после Esc клавиша снова хоста");
+        }
+        ((tresult(__stdcall *)(void *))VT(view, 5))(view);                 /* removed */
+        ((uint32_t(__stdcall *)(void *))VT(view, 2))(view);
+        DestroyWindow(parent);
+        pump();
+    }
+    ((tresult(__stdcall *)(void *))VT(ec, 4))(ec);                         /* terminate */
+    ((uint32_t(__stdcall *)(void *))VT(ec, 2))(ec);
+    ((uint32_t(__stdcall *)(void *))VT(fac, 2))(fac);
+}
+
 int main(int argc, char **argv)
 {
     const char *path = argc > 1 ? argv[1] : "build\\out\\STRUM.clap";
@@ -1199,6 +1282,7 @@ int main(int argc, char **argv)
     t_threads();
     t_inactive();
     t_live();
+    t_vst3_keys(path);
 
     e->deinit();
     printf("\ngui_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
