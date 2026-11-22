@@ -358,6 +358,43 @@ static void t_frame(inst *x)
 }
 
 /* Ячейка параметра: протяжка или щелчок → ровно 1 BEGIN, ≥ 1 VALUE, 1 END на её id; get_value = последнее VALUE. */
+/* Этап 16: выбранный шаг — ячейка шапки залита HI своего типа, значок цветом фона; наведение — подложка 1B1916.
+ * Слот 1 (DU, 2 шага): шаг 1 — колонка x 52…253, шаг 2 — 254…455; ячейка y 25…40, значки по центру колонки. */
+static void t_header(inst *x)
+{
+    printf("18. шапка ленты: выбранный шаг залит\n");
+    const uint32_t bg = 0x121110, selbg = 0x1B1916;
+    grab(x);
+    CHECK(pix(x, 53, 25) == 0xF0A040 && pix(x, 253, 40) == 0xF0A040 && pix(x, 150, 33) == 0xF0A040,
+          "шаг 1 (вниз) залит янтарём: %06x %06x", pix(x, 53, 25), pix(x, 253, 40));
+    CHECK(pix(x, 53, 24) != 0xF0A040 && pix(x, 53, 41) != 0xF0A040 && pix(x, 52, 30) != 0xF0A040,
+          "зазор 1 px сверху, снизу, линия колонки: %06x %06x %06x", pix(x, 53, 24), pix(x, 53, 41), pix(x, 52, 30));
+    CHECK(pix(x, 148, 30) == bg && pix(x, 156, 30) == bg && pix(x, 152, 34) == bg, "стрелка вниз цветом фона, по центру");
+    CHECK(pix(x, 255, 26) == bg && pix(x, 354, 34) == 0x3A88A0, "шаг 2 не выбран: фона нет, стрелка MID: %06x %06x",
+          pix(x, 255, 26), pix(x, 354, 34));
+    save_bmp("window-head-down");
+    move(x, 300, 32, 0);
+    grab(x);
+    CHECK(pix(x, 255, 26) == selbg && pix(x, 354, 34) == 0x50B8D8, "наведение: подложка и стрелка HI: %06x %06x",
+          pix(x, 255, 26), pix(x, 354, 34));
+    save_bmp("window-head-hover");
+    click(x, 300, 32, 0);
+    read_state(x);
+    grab(x);
+    CHECK(g_view.sel == 1 && pix(x, 255, 25) == 0x50B8D8 && pix(x, 455, 40) == 0x50B8D8 && pix(x, 354, 34) == bg &&
+          pix(x, 350, 30) == 0x50B8D8, "шаг 2 (вверх) выбран: голубая заливка, стрелка цветом фона: %d %06x %06x", g_view.sel,
+          pix(x, 255, 25), pix(x, 354, 34));
+    CHECK(pix(x, 53, 25) == bg && pix(x, 152, 30) == 0xB07830, "шаг 1 снят: фона нет, стрелка MID: %06x %06x", pix(x, 53, 25),
+          pix(x, 152, 30));
+    move(x, 470, 230, 0);
+    grab(x);
+    save_bmp("window-head-up");
+    click(x, 100, 32, 0);                           /* выбор обратно на шаг 1 */
+    move(x, 470, 230, 0);
+    read_state(x);
+    CHECK(g_view.sel == 0, "шаг 1 снова выбран: %d", g_view.sel);
+}
+
 static void t_param_cells(inst *x)
 {
     printf("3. ячейки параметров\n");
@@ -1308,6 +1345,7 @@ int main(int argc, char **argv)
     CHECK(open_window(&x, 1), "окно открылось");
     process(x.p, 64);
     t_frame(&x);
+    t_header(&x);
     t_param_cells(&x);
     t_host_value(&x);
     t_stroke_edit(&x);
