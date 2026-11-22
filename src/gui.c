@@ -492,11 +492,12 @@ static bool lane_owns(strum_gui *g, int j, int x)
 
 static uint32_t *g_px;   /* буфер текущего кадра (рисует только главный поток) */
 
+static int g_cx0 = 0, g_cx1 = W;     /* полоса по x, куда можно рисовать: нотам ленты — только лента */
 static void fill(int x, int y, int w, int h, uint32_t c)
 {
-    if (x < 0) { w += x; x = 0; }
+    if (x < g_cx0) { w += x - g_cx0; x = g_cx0; }
     if (y < 0) { h += y; y = 0; }
-    if (x + w > W) w = W - x;
+    if (x + w > g_cx1) w = g_cx1 - x;
     if (y + h > H) h = H - y;
     if (w <= 0 || h <= 0) return;
     for (int r = 0; r < h; ++r) { uint32_t *p = g_px + (y + r) * W + x; for (int i = 0; i < w; ++i) p[i] = c; }
@@ -611,6 +612,7 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
         }
     }
     int hw = (int)lround(P(g, STRUM_I_HUM_T) * lg->bpms * lg->u);
+    g_cx0 = LX; g_cx1 = LX + LW;                        /* ноты, Gate и HUM T не вылезают на имена струн */
     for (int j = 0; j < len; ++j) {
         const strum_step *sp = &pt->step[j];
         int str[6]; double off[6], nl; float vel[6];
@@ -637,6 +639,7 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
             else fill(px, top, 3, h, c);
         }
     }
+    g_cx0 = 0; g_cx1 = W;
     if (lv->cursor && lv->slot == cur_slot(g)) {        /* курсор игры: внутри играющего шага, со swing */
         int j = lv->step % len;
         int x0 = lg->xs[j], x1 = j + 1 < len ? lg->xs[j + 1] : LX + LW;
