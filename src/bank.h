@@ -28,7 +28,7 @@ typedef struct { strum_pattern slot[STRUM_SLOTS]; } strum_bank;
 
 /* Заводской банк (рисунки макета v4; слоты 4, 7, 8 — DECISIONS «Этап 4: исполнение»). */
 extern const strum_bank strum_factory_bank;
-/* Шаг типа type с настройками по умолчанию (как в макете v4), струны — все. */
+/* Шаг типа type с настройками по умолчанию (TIME 100 %, SHAPE 80, силы макета v4), струны — все. */
 strum_step strum_step_default(int type);
 
 /* Тройной буфер: пишет один поток (главный), читает один (аудио). Никто не ждёт, рваной копии не бывает. */

@@ -126,13 +126,13 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
         h->end = h->start;
     }
     if (sp->type == STRUM_STEP_REST) return;           /* пауза: недоигранное прошлого удара доигрывается */
-    /* мс → доли по темпу на старте удара; последняя струна — не дальше 0.95 от настоящего времени до старта
-     * следующего удара (с оттяжкой swing) */
+    /* окно удара — 0.95 от настоящего времени до старта следующего удара (с оттяжкой swing): TIME и HUM T — его
+     * доли (этап 14); мс глушения → доли по темпу на старте удара */
     float held_vel[STRUM_CHORD_NOTES];
     for (int k = 0; k < n; ++k) held_vel[k] = held[k].vel;
     strum_feel feel = { param(s, STRUM_I_FOLLOW) / 100.0, param(s, STRUM_I_HUM_T), param(s, STRUM_I_HUM_V), &s->rng };
     int str[STRUM_CHORD_NOTES]; double off[STRUM_CHORD_NOTES], gate; float vel[STRUM_CHORD_NOTES];
-    int m = strum_step_layout(sp, n, s->tempo / 60000.0, 0.95 * (s->next_beat - beat), param(s, STRUM_I_GATE) * step,
+    int m = strum_step_layout(sp, n, s->tempo / 60000.0, STRUM_WINDOW * (s->next_beat - beat), param(s, STRUM_I_GATE) * step,
                               &feel, held_vel, str, off, vel, &gate);
     s->npend = 0;                                       /* несыгранное прошлого удара отменяется */
     s->pend_id = s->hit_id;
@@ -160,7 +160,7 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     }
 }
 
-int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double limit, double gate_beats,
+int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double window, double gate_beats,
                       const strum_feel *feel, const float held_vel[], int str[], double off[], float vel[], double *len)
 {
     *len = 0;
@@ -177,10 +177,10 @@ int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double l
         in_vel[k] = held_vel ? held_vel[str[k]] : 1.0f;
     }
     if (sp->type == STRUM_STEP_X) {
-        strum_mute_layout(sp->st.start, m, beats_per_ms, limit, feel, in_vel, off, vel);
+        strum_mute_layout(sp->st.start, m, beats_per_ms, window, feel, in_vel, off, vel);
         *len = STRUM_MUTE_LEN_MS * beats_per_ms;
     } else {
-        strum_layout(&sp->st, m, beats_per_ms, limit, feel, in_vel, off, vel);
+        strum_layout(&sp->st, m, window, feel, in_vel, off, vel);
         *len = gate_beats;
     }
     return m;

@@ -79,7 +79,7 @@ static const pmeta k_pmeta[] = {
     { STRUM_P_GATE,         "GATE",   NULL, 0.01, 0.05, 0.25, 0.01 },
     { STRUM_P_CHORD_CHANGE, "CHANGE", NULL, 0, 0, 0, 0 },
     { STRUM_P_SWING,        "SWING",  "%",  0.5,  5,    50,   1    },
-    { STRUM_P_HUM_T,        "HUM T",  "MS", 0.2,  1,    10,   1    },
+    { STRUM_P_HUM_T,        "HUM T",  "%",  0.1,  0.5,  5,    0.5  },
     { STRUM_P_HUM_V,        "HUM V",  NULL, 0.3,  1,    10,   1    },
     { STRUM_P_FOLLOW,       "FOLLOW", "%",  0.5,  5,    50,   1    },
     { ID_START,       "START", NULL, 0, 0, 0, 0 },
@@ -178,7 +178,7 @@ static double fget(const strum_step *s, int sf)
 {
     switch (sf) {
     case STRUM_SF_STR:   return s->str;
-    case STRUM_SF_TIME:  return s->st.time_ms;
+    case STRUM_SF_TIME:  return s->st.time;
     case STRUM_SF_SHAPE: return s->st.shape;
     case STRUM_SF_START: return s->st.start;
     case STRUM_SF_END:   return s->st.end;
@@ -189,7 +189,7 @@ static void fset(strum_step *s, int sf, double v)
 {
     switch (sf) {
     case STRUM_SF_STR:   s->str = (int)v; break;
-    case STRUM_SF_TIME:  s->st.time_ms = v; break;
+    case STRUM_SF_TIME:  s->st.time = v; break;
     case STRUM_SF_SHAPE: s->st.shape = v; break;
     case STRUM_SF_START: s->st.start = v; break;
     case STRUM_SF_END:   s->st.end = v; break;
@@ -199,11 +199,11 @@ static void fset(strum_step *s, int sf, double v)
 static void frange(int sf, double *lo, double *hi)
 {
     *lo = 0; *hi = 127;
-    if (sf == STRUM_SF_TIME)  *hi = 200;
+    if (sf == STRUM_SF_TIME)  *hi = 100;
     if (sf == STRUM_SF_SHAPE) *lo = -100, *hi = 100;
     if (sf == STRUM_SF_STR)   *hi = STRUM_STR_N - 1;
 }
-static double fppx(int sf) { return sf == STRUM_SF_START || sf == STRUM_SF_END ? 0.5 : 1; }
+static double fppx(int sf) { return sf == STRUM_SF_START || sf == STRUM_SF_END || sf == STRUM_SF_TIME ? 0.5 : 1; }
 
 /* ---------- текст ячеек ---------- */
 
@@ -355,8 +355,16 @@ static int lane_stroke(strum_gui *g, const lanegeo *lg, const strum_step *sp, in
 {
     double t0 = j * lg->step + swing_of(g, j, lg->step);
     double t1 = (j + 1) * lg->step + swing_of(g, j + 1, lg->step);
-    return strum_step_layout(sp, 6, lg->bpms, 0.95 * (t1 - t0), P(g, STRUM_I_GATE) * lg->step, NULL, NULL,
+    return strum_step_layout(sp, 6, lg->bpms, STRUM_WINDOW * (t1 - t0), P(g, STRUM_I_GATE) * lg->step, NULL, NULL,
                              str, off, vel, len);
+}
+
+/* Окно удара шага j на ленте, px (этап 14): TIME 100 % и разброс HUM T — до его края. */
+static double lane_window_px(strum_gui *g, const lanegeo *lg, int j)
+{
+    double t0 = j * lg->step + swing_of(g, j, lg->step);
+    double t1 = (j + 1) * lg->step + swing_of(g, j + 1, lg->step);
+    return STRUM_WINDOW * (t1 - t0) * lg->u;
 }
 
 /* ---------- подсветка игры (этап 11; ui-concept §6.3, макет v4 live()) ---------- */
@@ -611,13 +619,16 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
             text("---", 6, y - 7, C_DIM, 2);
         }
     }
-    int hw = (int)lround(P(g, STRUM_I_HUM_T) * lg->bpms * lg->u);
     g_cx0 = LX; g_cx1 = LX + LW;                        /* ноты, Gate и HUM T не вылезают на имена струн */
     for (int j = 0; j < len; ++j) {
         const strum_step *sp = &pt->step[j];
         int str[6]; double off[6], nl; float vel[6];
         int m = lane_stroke(g, lg, sp, j, str, off, vel, &nl);
         const uint32_t *dc = k_dir[sp->type];
+        /* разброс HUM T — ширина ±HUM T % окна удара, внутри окна своего шага: на соседний удар не залезает */
+        double wpx = lane_window_px(g, lg, j);
+        int hw = (int)lround(P(g, STRUM_I_HUM_T) / 100.0 * wpx);
+        int hx0 = lg->xs[j] + 2, hx1 = hx0 + (int)lround(wpx) + 3;
         for (int k = 0; k < m; ++k) {
             int px = lg->xs[j] + 2 + (int)lround(off[k] * lg->u), y = row_y(str[k]);
             bool cut = j == lv->cut_step && (lv->cut_rows >> str[k] & 1);
@@ -633,7 +644,12 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
             if (sp->type == STRUM_STEP_X || vel[k] <= 0) continue;
             int px = lg->xs[j] + 2 + (int)lround(off[k] * lg->u), y = row_y(str[k]);
             int h = 2 + (int)lround(vel[k] / 127.0 * 13), top = y - h / 2;   /* по центру струны (решение (в)) */
-            if (hw >= 1) fill(px + 1 - hw, top, 2 * hw + 1, h, dc[DK]);       /* разброс HUM T — ширина */
+            if (hw >= 1) {                                                 /* разброс HUM T — ширина */
+                int a = px + 1 - hw, b = px + 2 + hw;
+                if (a < hx0) a = hx0;
+                if (b > hx1) b = hx1;
+                if (b > a) fill(a, top, b - a, h, dc[DK]);
+            }
             uint32_t c = lv->flash[str[k]] > 0.5f ? C_LIT : j == sel ? dc[HI] : dc[MID];
             if (j == lv->cut_step && (lv->cut_rows >> str[k] & 1)) rim(px, top, 3, h, dc[MID]);   /* отменена */
             else fill(px, top, 3, h, c);
@@ -695,7 +711,7 @@ static void draw_cell(strum_gui *g, const cellbox *b, int dir)
         int z = tw(buf, 2) <= b->w - 8 ? 2 : 1;      /* длинное значение (имя пункта будущего параметра) — x1 */
         text(buf, b->x + 4, b->y + (z == 2 ? 15 : 19), b->off ? C_DIM : C_TEXT, z);
         const char *unit = NULL;
-        if (b->r.ck == CK_FIELD && b->r.id == STRUM_SF_TIME) unit = "MS";
+        if (b->r.ck == CK_FIELD && b->r.id == STRUM_SF_TIME) unit = "%";
         if (b->r.ck == CK_PARAM) { const pmeta *m = meta((uint32_t)b->r.id); if (m) unit = m->unit; }
         if (unit && z == 2) text(unit, b->x + 6 + tw(buf, 2), b->y + 21, C_LABEL, 1);
     }
@@ -885,8 +901,8 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
         const strum_step *sp = &pt->step[e->i];
         if (e->r.ck != CK_FIELD) { snprintf(buf, cap, "STEP %d %s. CLICK: SELECT", e->i + 1, k_dir_name[sp->type]); break; }
         if (e->r.id == STRUM_SF_SHAPE)
-            snprintf(buf, cap, "STEP %d: SHAPE %.0f  TIME %.0f. DRAG: UP/DOWN SHAPE, LEFT/RIGHT TIME", e->i + 1,
-                     sp->st.shape, sp->st.time_ms);
+            snprintf(buf, cap, "STEP %d: SHAPE %.0f  TIME %.0f%%. DRAG: UP/DOWN SHAPE, LEFT/RIGHT TIME", e->i + 1,
+                     sp->st.shape, sp->st.time);
         else
             snprintf(buf, cap, "STEP %d: %s %.0f. DRAG UP/DOWN. DOUBLE-CLICK: DEFAULT", e->i + 1,
                      field_label(e->r.id, sp->type), fget(sp, e->r.id));
@@ -1051,11 +1067,16 @@ static void drag_move(strum_gui *g, int x, int y, bool fine)
         redraw(g);
     } else if (r.ck == CK_FIELD) {
         if (field_edit(g, r.id, g->drag.base, g->drag.v0 + dy * fppx(r.id), !g->drag.dirty_sent)) g->drag.dirty_sent = true;
-        if (g->drag.sf2) {                              /* лента: TIME по горизонтали, 0.5 мс на 1 px (макет v4) */
+        if (g->drag.sf2) {                              /* лента: TIME по горизонтали — последняя нота идёт за мышью */
             char st[sizeof g->stuck];
             memcpy(st, g->stuck, sizeof st);
             double dx = (x - g->drag.x0) * (fine ? 0.2 : 1.0);
-            if (field_edit(g, g->drag.sf2, g->drag.base2, g->drag.v02 + dx * 0.5, !g->drag.dirty_sent)) g->drag.dirty_sent = true;
+            lanegeo lg;
+            lane_geo(g, &lg, pat_len(cur_pat(g)));
+            double wpx = lane_window_px(g, &lg, g->drag.el.i);
+            double d = dx * (wpx > 1 ? 100.0 / wpx : 1);    /* % окна; шагом 0.5, как ячейка TIME на 1 px */
+            d = floor(d * 2 + 0.5) / 2;
+            if (field_edit(g, g->drag.sf2, g->drag.base2, g->drag.v02 + d, !g->drag.dirty_sent)) g->drag.dirty_sent = true;
             if (!g->stuck[0]) memcpy(g->stuck, st, sizeof st);
         }
     }
@@ -1182,10 +1203,12 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
         edit_once(g, STRUM_I_SLOT, e.i);
         break;
     case E_STEP:
-        if (cur_sel(g) == e.i) {                        /* повторный щелчок — следующий тип, STR остаётся */
+        if (cur_sel(g) == e.i) {                        /* повторный щелчок — следующий тип; STR, TIME, SHAPE остаются */
             strum_step *sp = &pt->step[e.i];
             strum_step ns = strum_step_default((sp->type + 1) % STRUM_STEP_TYPES);
             ns.str = sp->str;
+            ns.st.time = sp->st.time;                   /* этап 14: вниз ↔ вверх — тот же удар; глушение и пауза */
+            ns.st.shape = sp->st.shape;                 /* их не читают, по кругу они не теряются */
             *sp = ns;
             bank_edited(g, true);
         }

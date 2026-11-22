@@ -9,7 +9,7 @@
 
 Читает записанное на дорожке «Запись выхода» и сверяет с тем, что должно было прозвучать по сценарию
 (tools/live_scenario.py). Ожидаемое считает своя короткая копия поведения STRUM на Python (независимо от
-кода плагина): рисунки слотов (вниз, вверх, глушение, пауза, часть струн), кривая TIME + SHAPE, сила
+кода плагина): рисунки слотов (вниз, вверх, глушение, пауза, часть струн), кривая TIME + SHAPE (доли окна удара), сила
 START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»), swing, follow,
 Start (первый удар по сетке транспорта), генератор аккордов (Mode TYPE / SCALE, Voice GTR / PIANO,
 Voice Input).
@@ -20,7 +20,7 @@ Voice Input).
 основная дорожка — только до начала лупа (в ней лежит последний проход, оборванный Stop). Дубль, оборванный Stop,
 допустим, если до обрыва всё совпало; полных проходов нужно не меньше двух (первый и один после возврата).
 Live обрезает дубль по концу лупа: нота, звучащая через стык, в дубле кончается на конце лупа — это не ошибка.
-Humanize случаен: при Hum T / Hum V нота должна лечь в ±Hum T от своего места и ±Hum V по силе (1..127), длина —
+Humanize случаен: при Hum T / Hum V нота должна лечь в ±Hum T % окна удара от своего места и ±Hum V по силе (1..127), длина —
 Gate от её настоящего начала; точных моментов humanize разбор не проверяет.
 """
 import gzip, math, os, subprocess, sys, tempfile
@@ -60,19 +60,20 @@ def vel_of(raw, fol):
 
 
 def mute_layout(st, n, tempo, lim, fol):
-    """Глушение из n струн: через 1.5 мс, одна сила START; не дальше 0.95 · lim. fol[k] — множитель Follow."""
-    return [(min(k * S.MUTE_SPREAD_MS / 1000.0 * float(tempo) / 60.0, 0.95 * float(lim)), vel_of(st[2], fol[k]))
+    """Глушение из n струн: через 1.5 мс, одна сила START; не дальше окна 0.95 · lim. fol[k] — множитель Follow."""
+    return [(min(k * S.MUTE_SPREAD_MS / 1000.0 * float(tempo) / 60.0, S.WINDOW * float(lim)), vel_of(st[2], fol[k]))
             for k in range(n)]
 
 
 def stroke_layout(st, n, tempo, lim, fol):
-    """Удар из n струн: [(смещение в долях, сила)]. TIME · x^(2^(SHAPE/100)), x = k/(N−1); не дальше 0.95 · lim.
-    Сила (START + (END − START) · x) · fol[k]."""
-    time_ms, shape, vs, ve = st
+    """Удар из n струн: [(смещение в долях, сила)]. TIME/100 · W · x^(2^(SHAPE/100)), x = k/(N−1), окно W = 0.95 · lim
+    (этап 14: от темпа не зависит, tempo не нужен). Сила (START + (END − START) · x) · fol[k]."""
+    time_pct, shape, vs, ve = st
     out = []
     for k in range(n):
         x = k / (n - 1) if n > 1 else 0.0
-        off = min(time_ms / 1000.0 * float(tempo) / 60.0 * x ** (2 ** (shape / 100.0)), 0.95 * float(lim))
+        w = S.WINDOW * float(lim)
+        off = min(time_pct / 100.0 * w * x ** (2 ** (shape / 100.0)), w)
         out.append((off, vel_of(vs + (ve - vs) * x, fol[k])))
     return out
 
@@ -192,7 +193,7 @@ def simulate(quant=None):
             lay = mute_layout(S.STROKE['X'], m, tempo(t), nxt - t, fol); gate = S.MUTE_LEN_MS / 1000.0 * float(tempo(t)) / 60.0
         else:
             lay = stroke_layout(S.STROKE[typ], m, tempo(t), nxt - t, fol); gate = params[12] * float(s)
-        ht = params[16] / 1000.0 * float(tempo(t)) / 60.0      # ±Hum T в долях
+        ht = params[26] / 100.0 * S.WINDOW * float(nxt - t)    # ±Hum T в долях: % окна удара
         st['pend'] = []
         for key, (off, vel) in zip(play, lay):
             if vel <= 0: continue

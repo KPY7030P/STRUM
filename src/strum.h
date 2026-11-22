@@ -110,8 +110,9 @@ double strum_swing_shift(double swing, uint64_t no, double step);
 /* Раскладка шага рисунка — одна формула на звук и ленту окна. n струн аккорда по высоте (0 — низкая), held_vel —
  * их входные велосити (NULL — 1). Выход в порядке игры: str[k] — номер струны по высоте, off[k] — смещение от
  * старта удара в долях, vel[k] — сила 0..127; *len — длина нот в долях (у удара gate_beats, у глушения 35 мс).
- * limit — 0.95 от времени до старта следующего удара. Возвращает число струн удара (0 у паузы). */
-int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double limit, double gate_beats,
+ * window — окно удара: 0.95 от времени до старта следующего удара (curve.h); beats_per_ms — для глушения.
+ * Возвращает число струн удара (0 у паузы). */
+int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double window, double gate_beats,
                       const strum_feel *feel, const float held_vel[], int str[], double off[], float vel[], double *len);
 
 #endif
