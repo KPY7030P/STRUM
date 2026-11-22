@@ -1155,6 +1155,13 @@ static void t_lane(inst *x)
           pix(x, bx + 1, by - h / 2 - 1) != 0xB07830 && pix(x, bx + 1, by - h / 2 + h) != 0xB07830,
           "столбик ±h/2 от струны: h %d", h);
     CHECK(hw >= 1 && pix(x, bx + 1 - hw, by) == 0x5A3C18 && pix(x, bx + 1 + hw, by) == 0x5A3C18, "HUM T 10 мс: ширина ±%d px", hw);
+    push_param(STRUM_P_HUM_T, 50);                      /* широкий разброс не залезает на имена струн */
+    process(x->p, 64);
+    timer(x);
+    grab(x);
+    int hw50 = (int)lround(50 * 0.002 * u);
+    CHECK(bx + 1 - hw50 < 52 && pix(x, 52, by) == 0x5A3C18 && pix(x, 51, by) != 0x5A3C18,
+          "HUM T 50 мс: ±%d px обрезан краем ленты", hw50);
     push_param(STRUM_P_HUM_T, 0);
     process(x->p, 64);
     click(x, 164 + 8, 12, 0);
