@@ -26,6 +26,8 @@ void   voices_note_on(strum_voices *vs, double beat, int ch, int key, float vel,
                       strum_emit_fn emit, void *ctx);
 double voices_next_off(const strum_voices *vs, int *which);   /* INFINITY, если нет */
 void   voices_off_at(strum_voices *vs, int which, double beat, strum_emit_fn emit, void *ctx);
+/* note-off (ch, key) в beat, если звучит (Thru, этап 15). */
+void   voices_off_key(strum_voices *vs, double beat, int ch, int key, strum_emit_fn emit, void *ctx);
 void   voices_all_off(strum_voices *vs, double beat, strum_emit_fn emit, void *ctx);
 
 #endif

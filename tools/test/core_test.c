@@ -22,9 +22,9 @@ static int g_fail, g_checks;
     printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 /* ---------- сценарий: входные события в долях ---------- */
-enum { EV_ON, EV_OFF, EV_PARAM, EV_FORGET };
+enum { EV_ON, EV_OFF, EV_PARAM, EV_FORGET, EV_SET };   /* EV_SET: значение между блоками, без события (окно, flush) */
 typedef struct { double beat; int type, key; double value; int param; int host_order; } ev;
-typedef struct { long long t; double beat; bool on; int key; float vel; } rec;
+typedef struct { long long t; double beat; bool on; int key; float vel; bool thru; } rec;
 
 typedef struct {
     double tempo;
@@ -91,6 +91,10 @@ static int run(const scen *sc)
             long long t = beat_to_sample(sc->tempo, e->beat);
             if (t >= at + frames) break;
             if (e->type == EV_FORGET) { if (nin == 0) { strum_forget(&st); ei++; continue; } break; }
+            if (e->type == EV_SET) {                    /* как plugin.c: pv → params на начале блока */
+                if (nin == 0) { st.params.v[strum_param_index((uint32_t)e->param)] = e->value; ei++; continue; }
+                break;
+            }
             strum_in *x = &in[nin++]; memset(x, 0, sizeof *x);
             x->time = (uint32_t)(t - at);
             x->type = e->type == EV_ON ? STRUM_IN_NOTE_ON : e->type == EV_OFF ? STRUM_IN_NOTE_OFF : STRUM_IN_PARAM;
@@ -101,7 +105,7 @@ static int run(const scen *sc)
         int no = strum_block(&st, start, clock_samples_per_beat(&ck), sc->tempo, (uint32_t)frames, in, nin, out, 4096);
         for (int k = 0; k < no && g_nrec < 8192; ++k) {
             rec *r = &g_rec[g_nrec++];
-            r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel;
+            r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel; r->thru = out[k].thru;
         }
         for (int k = 0; k < st.nhit && g_nhits < 8192; ++k) g_hits[g_nhits++] = st.hit[k];
         if (st.nhit >= STRUM_MAX_HITS) { g_hit_bad++; printf("  записей ударов за блок %d: упёрлись в предел\n", st.nhit); }
@@ -139,7 +143,7 @@ static void check_hits_run(void)
             want[nw].t = (long long)h->at[k]; want[nw].key = h->key[h->row[k]]; nw++;
         }
     }
-    for (int i = 0; i < g_nrec && ng < 8192; ++i) if (g_rec[i].on) { got[ng].t = g_rec[i].t; got[ng].key = g_rec[i].key; ng++; }
+    for (int i = 0; i < g_nrec && ng < 8192; ++i) if (g_rec[i].on && !g_rec[i].thru) { got[ng].t = g_rec[i].t; got[ng].key = g_rec[i].key; ng++; }
     qsort(want, (size_t)nw, sizeof *want, hiton_cmp);
     qsort(got, (size_t)ng, sizeof *got, hiton_cmp);
     if (nw != ng) bad++;
@@ -357,8 +361,8 @@ static void test5(void)
 {
     printf("сц.5 параметры и сохранение\n");
     strum_params p; strum_params_defaults(&p);
-    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25 };
-    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27 };
+    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     for (int i = 0; i < STRUM_NPARAMS; ++i) {
         CHECK(p.v[i] == def[i], "дефолт id %u = %g, ждали %g", ids[i], p.v[i], def[i]);
         CHECK(strum_param_def_at(i)->id == ids[i], "id по индексу %d: %u, ждали %u", i, strum_param_def_at(i)->id, ids[i]);
@@ -366,7 +370,7 @@ static void test5(void)
     }
     for (uint32_t id = 2; id <= 9; ++id) CHECK(strum_param_index(id) == -1, "id %u этапа 1 остался", id);
     CHECK(strum_param_index(16) == -1, "id 16 (Hum T в мс) остался");
-    CHECK(strum_param_index(27) == -1 && strum_param_index(0) == -1, "неизвестный id");
+    CHECK(strum_param_index(28) == -1 && strum_param_index(0) == -1, "неизвестный id");
     {   /* Start (этап 6): список KEY, 1/16, 1/8, 1/4, BAR; текст туда и обратно */
         char b[32]; double v = -1;
         strum_param_to_text(STRUM_I_START, 4, b, sizeof b);
@@ -764,7 +768,7 @@ static void run_host(const hostsc *h, const hev *e, int ne, int division)
         int no = strum_block(&st, start, clock_samples_per_beat(&ck), ck.tempo, (uint32_t)frames, in, nin, out, 4096);
         for (int k = 0; k < no && g_nrec < 8192; ++k) {
             rec *r = &g_rec[g_nrec++];
-            r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel;
+            r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel; r->thru = out[k].thru;
         }
     }
 }
@@ -1834,6 +1838,136 @@ static void test34(void)
     CHECK(torn == 0 && seen > 1000, "рваных записей %ld из %ld", torn, seen);
 }
 
+/* Этап 15: Thru. Вход посреди удара: звучащее гаснет, держимый аккорд — сразу как есть; выход: сквозные гаснут, бой —
+ * как от нажатия в сэмпл выхода. Переключение в одном сэмпле с note-on / note-off; Thru между блоками; стоп; повтор. */
+static int count_off(double from, double to, double tempo)
+{
+    int c = 0;
+    long long a = beat_to_sample(tempo, from), b = beat_to_sample(tempo, to);
+    for (int i = 0; i < g_nrec; ++i) if (!g_rec[i].on && g_rec[i].t >= a && g_rec[i].t < b) c++;
+    return c;
+}
+static void test35(void)
+{
+    printf("сц.35 Thru\n");
+    /* A: 1/2 на 120 (шаг 1 доля), аккорд 5 нот 0…6; Thru вкл между 3-й и 4-й струной удара вниз на 2, выкл на 4.5 */
+    double t1 = 2 + (my_off(0, 5, 2, 120, 1) + my_off(0, 5, 3, 120, 1)) / 2;
+    ev e[32]; int n = chord_evs(e, 0, CH5, 5, 0.0, 6.0, 0);
+    e[n++] = (ev){ t1, EV_PARAM, 0, 1, STRUM_P_THRU, 0 };
+    e[n++] = (ev){ 4.5, EV_PARAM, 0, 0, STRUM_P_THRU, 0 };
+    scen s; scen_init(&s, 120, e, n, 10); scen_param(&s, STRUM_P_DIVISION, 1); scen_param(&s, STRUM_P_GATE, 4);
+    compare_blocks("сц.35A", &s);
+    s.blocks = (const int[]){ 256 }; s.nblocks = 1;
+    run(&s);
+    g_g0 = 0;
+    expect_stroke("сц.35A до Thru", 120, CH5, 5, STRUM_DOWN, 0, 1);
+    expect_stroke("сц.35A до Thru", 120, CH5, 5, STRUM_UP, 1, 1);
+    long long T1 = beat_to_sample(120, t1), T2 = beat_to_sample(120, 4.5);
+    CHECK(count_on(2, t1, 120) == 3, "сц.35A: до входа в Thru 3 струны, а не %d", count_on(2, t1, 120));
+    int thru_ok = 0;
+    for (int k = 0; k < 5; ++k) {
+        int i = find_on(CH5[k], T1, 0);
+        thru_ok += i >= 0 && (int)floor(g_rec[i].vel * 127 + 0.5) == (int)floor(0.8 * 127 + 0.5);
+    }
+    CHECK(thru_ok == 5, "сц.35A: в сэмпл входа 5 нот аккорда как есть (%d)", thru_ok);
+    CHECK(count_on(t1 + 0.001, 4.5, 120) == 0, "сц.35A: в Thru бой молчит");
+    int off_t1 = 0, off_t2 = 0;
+    for (int i = 0; i < g_nrec; ++i) if (!g_rec[i].on) { off_t1 += g_rec[i].t == T1; off_t2 += g_rec[i].t == T2; }
+    CHECK(off_t1 == 5, "сц.35A: в сэмпл входа погасли все ноты боя: %d из 5", off_t1);   /* Gate 4: звучат все 5 */
+    CHECK(off_t2 == 5, "сц.35A: в сэмпл выхода погасли 5 сквозных: %d", off_t2);
+    g_g0 = 4.5;
+    expect_stroke("сц.35A после Thru", 120, CH5, 5, STRUM_DOWN, 4.5, 1);
+    expect_stroke("сц.35A после Thru", 120, CH5, 5, STRUM_UP, 5.5, 1);
+    g_g0 = 0;
+    CHECK(count_on(0, 8, 120) == 28, "сц.35A: всего note-on %d, ждали 28", count_on(0, 8, 120));
+    check_pairs("сц.35A");
+
+    /* B: в одном сэмпле. 0 — Thru вкл и note-on 60 (насквозь); 1 — 55 на; 2 — 55 отпущена, 64 нажата, Thru выкл:
+     * 55 гаснет как сквозная, бой с 2 — аккорд {60, 64}; 4 — всё отпущено. */
+    n = 0;
+    e[n++] = (ev){ 0, EV_ON, 60, 0.8, 0, 0 };
+    e[n++] = (ev){ 0, EV_PARAM, 0, 1, STRUM_P_THRU, 1 };
+    e[n++] = (ev){ 1, EV_ON, 55, 0.5, 0, 0 };
+    e[n++] = (ev){ 2, EV_ON, 64, 0.8, 0, 0 };
+    e[n++] = (ev){ 2, EV_OFF, 55, 0, 0, 1 };
+    e[n++] = (ev){ 2, EV_PARAM, 0, 0, STRUM_P_THRU, 2 };
+    e[n++] = (ev){ 4, EV_OFF, 60, 0, 0, 0 };
+    e[n++] = (ev){ 4, EV_OFF, 64, 0, 0, 0 };
+    scen_init(&s, 120, e, n, 6); scen_param(&s, STRUM_P_DIVISION, 1);
+    compare_blocks("сц.35B", &s);
+    s.blocks = (const int[]){ 256 }; s.nblocks = 1;
+    run(&s);
+    CHECK(find_on(60, 0, 0) >= 0 && find_on(55, beat_to_sample(120, 1), 0) >= 0 && count_on(0, 2, 120) == 2,
+          "сц.35B: в Thru ноты насквозь в свой сэмпл (note-on до 2: %d)", count_on(0, 2, 120));
+    CHECK(fabs(g_rec[find_on(55, beat_to_sample(120, 1), 0)].vel - 0.5f) < 1e-6, "сц.35B: сила сквозной как на входе");
+    static const int C2[] = { 60, 64 };
+    g_g0 = 2;
+    expect_stroke("сц.35B выход", 120, C2, 2, STRUM_DOWN, 2, 1);
+    expect_stroke("сц.35B выход", 120, C2, 2, STRUM_UP, 3, 1);
+    g_g0 = 0;
+    CHECK(count_on(0, 6, 120) == 6, "сц.35B: note-on %d, ждали 6", count_on(0, 6, 120));
+    check_pairs("сц.35B");
+
+    /* C: Thru с начала (значение до первого блока, без события); повтор той же высоты; стоп транспорта в Thru;
+     * note-off после стопа ничего не даёт. */
+    n = 0;
+    e[n++] = (ev){ 0.5, EV_ON, 60, 0.8, 0, 0 };
+    e[n++] = (ev){ 1, EV_ON, 60, 0.6, 0, 0 };
+    e[n++] = (ev){ 1.5, EV_ON, 62, 0.6, 0, 0 };
+    e[n++] = (ev){ 1.75, EV_OFF, 62, 0, 0, 0 };
+    e[n++] = (ev){ 2, EV_FORGET, 0, 0, 0, 0 };
+    e[n++] = (ev){ 3, EV_OFF, 60, 0, 0, 0 };
+    scen_init(&s, 120, e, n, 4); scen_param(&s, STRUM_P_THRU, 1);
+    run(&s);
+    CHECK(count_on(0, 4, 120) == 3 && find_on(60, beat_to_sample(120, 0.5), 0) >= 0 && find_on(60, beat_to_sample(120, 1), 0) >= 0,
+          "сц.35C: Thru с сэмпла 0, повтор высоты (note-on %d)", count_on(0, 4, 120));
+    CHECK(count_off(0, 1.01, 120) == 1 && count_off(1.7, 1.8, 120) == 1 && count_off(1.9, 2.2, 120) == 1 && count_off(2.2, 4, 120) == 0,
+          "сц.35C: note-off: повтор, свой, на стопе, после стопа — нет");
+    check_pairs("сц.35C");
+
+    /* D: вход в Thru в сэмпле, где держимая клавиша отпускается: она не звучит (ни нулевой длины, ни насквозь). */
+    n = 0;
+    e[n++] = (ev){ 0, EV_ON, 48, 0.8, 0, 0 };
+    e[n++] = (ev){ 0, EV_ON, 52, 0.8, 0, 0 };
+    e[n++] = (ev){ 1.3, EV_PARAM, 0, 1, STRUM_P_THRU, 0 };
+    e[n++] = (ev){ 1.3, EV_OFF, 52, 0, 0, 1 };
+    e[n++] = (ev){ 3, EV_OFF, 48, 0, 0, 0 };
+    scen_init(&s, 120, e, n, 4); scen_param(&s, STRUM_P_DIVISION, 1);
+    run(&s);
+    long long T3 = beat_to_sample(120, 1.3);
+    int on48 = 0, on52 = 0;
+    for (int i = 0; i < g_nrec; ++i) if (g_rec[i].on && g_rec[i].t >= T3) { on48 += g_rec[i].key == 48; on52 += g_rec[i].key == 52; }
+    CHECK(on48 == 1 && on52 == 0 && find_on(48, T3, 0) >= 0, "сц.35D: в сэмпл входа — только держимая 48 (48: %d, 52: %d)", on48, on52);
+    check_pairs("сц.35D");
+
+    /* E: Thru сменён между блоками (щелчок в окне) при держимом аккорде и звучащем бое: с сэмпла 0 блока. */
+    n = chord_evs(e, 0, CH5, 5, 0.0, 4.0, 0);
+    e[n++] = (ev){ 1.5, EV_SET, 0, 1, STRUM_P_THRU, 0 };
+    e[n++] = (ev){ 2.7, EV_SET, 0, 0, STRUM_P_THRU, 0 };
+    scen_init(&s, 120, e, n, 10); scen_param(&s, STRUM_P_DIVISION, 1); scen_param(&s, STRUM_P_GATE, 4);
+    run(&s);
+    long long B1 = beat_to_sample(120, 1.5) / 256 * 256, B2 = beat_to_sample(120, 2.7) / 256 * 256;
+    int thru_b1 = 0, off_b1 = 0, off_b2 = 0, mid = 0;
+    for (int i = 0; i < g_nrec; ++i) {
+        thru_b1 += g_rec[i].on && g_rec[i].thru && g_rec[i].t == B1;
+        off_b1 += !g_rec[i].on && g_rec[i].t == B1;
+        off_b2 += !g_rec[i].on && g_rec[i].t == B2;
+        mid += g_rec[i].on && g_rec[i].t > B1 && g_rec[i].t < B2;
+    }
+    CHECK(thru_b1 == 5 && off_b1 == 5 && mid == 0 && off_b2 == 5 && find_on(48, B2, 1) >= 0,
+          "сц.35E: между блоками: насквозь %d, off %d / %d, бой в Thru %d", thru_b1, off_b1, off_b2, mid);
+    check_pairs("сц.35E");
+
+    /* Сохранение: Thru On переживает save → load. */
+    strum_params pv, rv; strum_params_defaults(&pv); pv.v[STRUM_I_THRU] = 1;
+    static uint8_t buf[STRUM_STATE_MAX_BYTES]; static strum_bank b, rb; b = strum_factory_bank;
+    size_t len = strum_state_save(&pv, &b, buf, sizeof buf);
+    CHECK(len > 0 && strum_state_load(&rv, &rb, buf, len) && rv.v[STRUM_I_THRU] == 1, "сц.35: Thru On сохраняется");
+    char txt[16]; double tv = -1;
+    strum_param_to_text(STRUM_I_THRU, 1, txt, sizeof txt);
+    CHECK(!strcmp(txt, "On") && strum_param_from_text(STRUM_I_THRU, "Off", &tv) && tv == 0, "сц.35: текст Thru «%s»", txt);
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -1845,7 +1979,7 @@ int main(void)
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
     test27(); test28(); test29(); test30(); test31(); test32();
-    test33(); test34();
+    test33(); test34(); test35();
     test_layout();
     CHECK(g_hit_bad == 0 && g_hit_ons > 1000, "записи ударов = выход: %d прогонов, не совпало %d, note-on %d", g_hit_runs, g_hit_bad, g_hit_ons);
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");

@@ -219,8 +219,8 @@ int main(int argc, char **argv)
     CHECK(pa && st && np, "нет params/state/note-ports");
     /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot; этап 5: 15-18 — Swing, Hum T, Hum V, Follow;
      * этап 6: 19 — Start; этап 7: 20-25 — генератор аккордов */
-    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25 };   /* 26 — Hum T, этап 14 */
-    enum { NP = 17 };
+    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27 };   /* 26 — Hum T, этап 14; 27 — Thru, этап 15 */
+    enum { NP = 18 };
     CHECK(pa->count(p) == NP, "параметров %u, ждали %d", pa->count(p), NP);
     for (uint32_t i = 0; i < pa->count(p) && i < NP; ++i) {
         clap_param_info_t inf; pa->get_info(p, i, &inf);
@@ -258,6 +258,31 @@ int main(int argc, char **argv)
       pa->value_to_text(p, 21, 4, txt, sizeof txt); CHECK(!strcmp(txt, "MIN7"), "текст Chord Type 4: %s", txt);
       pa->value_to_text(p, 25, 1, txt, sizeof txt); CHECK(!strcmp(txt, "VOICED"), "текст Voice Input 1: %s", txt);
       CHECK(pa->text_to_value(p, 22, "F#", &v) && v == 6, "Key из текста F#"); }
+    { clap_param_info_t inf; pa->get_info(p, 17, &inf);   /* этап 15: Thru — вкл/выкл, не bypass хоста */
+      CHECK(inf.id == 27 && inf.min_value == 0 && inf.max_value == 1 && inf.default_value == 0 && (inf.flags & CLAP_PARAM_IS_STEPPED)
+            && !(inf.flags & CLAP_PARAM_IS_BYPASS) && !strcmp(inf.name, "Thru"), "Thru: id %u, флаги %x", inf.id, inf.flags);
+      pa->value_to_text(p, 27, 1, txt, sizeof txt); CHECK(!strcmp(txt, "On"), "текст Thru 1: %s", txt); }
+
+    /* этап 15: Thru автоматизацией посреди аккорда (1/4, 120 BPM, Gate 4): вход на 1.1 доли — 5 нот как есть в этот
+     * сэмпл, бой молчит; выход на 2.5 — сквозные гаснут, бой с 2.5 */
+    printf("Thru: вход и выход посреди аккорда\n");
+    { sev et[16]; int n = 0;                              /* события по времени */
+      et[n++] = (sev){ 0, 2, 12, 4 };
+      for (int i = 0; i < 5; ++i) et[n++] = (sev){ 0, 0, CH5[i], 0.8 };
+      et[n++] = (sev){ 1.1, 2, 27, 1 }; et[n++] = (sev){ 2.5, 2, 27, 0 };
+      for (int i = 0; i < 5; ++i) et[n++] = (sev){ 4, 1, CH5[i], 0 };
+      const clap_plugin_t *q = make();
+      run(q, 120, et, n, 8, 256);
+      kill(q);
+      long long a = b2s(120, 1.1), b = b2s(120, 2.5); int on_a = 0, off_a = 0, off_b = 0, on_mid = 0;
+      for (int i = 0; i < g_nrec; ++i) {
+          if (g_rec[i].t == a) { if (g_rec[i].on) on_a += (int)floor(g_rec[i].vel * 127 + 0.5) == 102; else off_a++; }
+          if (g_rec[i].t == b && !g_rec[i].on) off_b++;
+          if (g_rec[i].on && g_rec[i].t > a && g_rec[i].t < b) on_mid++;
+      }
+      CHECK(on_a == 5 && off_a == 5 && off_b == 5 && on_mid == 0 && ons_in(120, 2.5, 2.6) > 0,
+            "Thru: в сэмпл входа on %d off %d, между %d, в сэмпл выхода off %d", on_a, off_a, on_mid, off_b);
+      check_pairs("Thru"); }
 
     /* этап 7: Chord Mode TYPE, MIN, GTR / PIANO; одна клавиша A (57) на канале 3 — удары по нотам генератора на
      * канале 3; 1/4, 120 BPM, 4 удара */

@@ -431,6 +431,21 @@ static void t_param_cells(inst *x)
     CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_RELEASE_STOPS) == 0, "X: %g", value(x, STRUM_P_RELEASE_STOPS));
     click(x, 143, 12, 0);
     reset_out();
+    /* этап 15: логотип — кнопка Thru. STRUM на фоне → щелчок → THRU в ячейке C_CELL, жест хосту; щелчок — обратно */
+    grab(x);
+    CHECK(pix(x, 60, 18) == 0x121110 && value(x, STRUM_P_THRU) == 0, "логотип STRUM: фон %06x", pix(x, 60, 18));
+    click(x, 30, 12, 0);
+    process(x->p, 64);
+    c = gestures(STRUM_P_THRU);
+    CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_THRU) == 1, "Thru щелчком: %g (%d/%d)", value(x, STRUM_P_THRU), c.begin, c.end);
+    grab(x);
+    CHECK(pix(x, 60, 18) == 0x201D1A, "THRU: ячейка C_CELL, а не %06x", pix(x, 60, 18));
+    save_bmp("window-thru");
+    reset_out();
+    click(x, 30, 12, 0);
+    process(x->p, 64);
+    CHECK(value(x, STRUM_P_THRU) == 0 && gestures(STRUM_P_THRU).end == 1, "Thru обратно: %g", value(x, STRUM_P_THRU));
+    reset_out();
     click(x, 164 + 18 * 2 + 8, 12, 0);         /* слот 3 */
     process(x->p, 64);
     c = gestures(STRUM_P_SLOT);
@@ -447,9 +462,9 @@ static void t_host_value(inst *x)
     printf("4. значение от хоста\n");
     grab(x);
     uint32_t *f1 = malloc(W * H * 4 * x->s * x->s); memcpy(f1, g_frame, (size_t)W * H * 4 * x->s * x->s);
-    static const clap_id ids[] = { STRUM_P_SLOT, STRUM_P_DIVISION, STRUM_P_GATE, STRUM_P_SWING };
-    static const double vals[] = { 5, 3, 2.5, 60 };
-    for (int i = 0; i < 4; ++i) {
+    static const clap_id ids[] = { STRUM_P_SLOT, STRUM_P_DIVISION, STRUM_P_GATE, STRUM_P_SWING, STRUM_P_THRU, STRUM_P_THRU };
+    static const double vals[] = { 5, 3, 2.5, 60, 1, 0 };   /* Thru (этап 15): автоматизация видна на логотипе */
+    for (int i = 0; i < 6; ++i) {
         reset_out();
         push_param(ids[i], vals[i]);
         process(x->p, 64);

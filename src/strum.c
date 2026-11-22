@@ -58,11 +58,11 @@ static void emit(void *ctx, double beat, bool on, int ch, int key, float vel)
 {
     strum *s = ctx;
     if (s->out_n >= s->out_cap) return;                  /* не бывает: ёмкость выхода с запасом */
-    double x = sample_of(s, beat);
+    double x = s->emit_now ? s->evt_x : sample_of(s, beat);
     if (x > s->blk_frames - 1) x = s->blk_frames - 1;    /* не бывает: advance не берёт события дальше блока */
     strum_out *o = &s->out[s->out_n++];
     o->time = (uint32_t)x; o->beat = beat; o->on = on;
-    o->ch = (int16_t)ch; o->key = (int16_t)key; o->vel = vel;
+    o->ch = (int16_t)ch; o->key = (int16_t)key; o->vel = vel; o->thru = on && s->emit_thru;
 }
 
 /* ---------- удар ---------- */
@@ -228,15 +228,50 @@ static double start_point(const strum *s, double beat)
     return late <= STRUM_LATE_FORGIVE && late <= g - late ? beat - late : beat - late + g;
 }
 
+/* Окно сбора аккорда от нажатия в beat: первый удар — в точке сетки Start, но не раньше конца окна аккорда
+ * (опоздание прощено — сразу, плюс окно). */
+static void open_window(strum *s, double beat)
+{
+    s->win_open = true;
+    s->g0 = start_point(s, beat);
+    s->win_close = fmax(s->g0, beat + param(s, STRUM_I_CHORD_WINDOW) / 1000.0 * s->tempo / 60.0);
+}
+
 static void note_on(strum *s, double beat, int ch, int key, float vel)
 {
     chord_press(&s->chord, ch, key, vel);
-    if (!s->running && !s->win_open) {                  /* окно открывается, только когда цикл стоит */
-        s->win_open = true;
-        s->g0 = start_point(s, beat);
-        /* первый удар: в точке сетки, но не раньше конца окна аккорда (опоздание прощено — сразу, плюс окно) */
-        s->win_close = fmax(s->g0, beat + param(s, STRUM_I_CHORD_WINDOW) / 1000.0 * s->tempo / 60.0);
+    if (s->thru) {                                      /* Thru: нота как есть, гаснет своим note-off */
+        s->emit_thru = true;
+        voices_note_on(&s->voices, beat, ch, key, vel, INFINITY, emit, s);
+        s->emit_thru = false;
+        return;
     }
+    if (!s->running && !s->win_open) open_window(s, beat);   /* окно открывается, только когда цикл стоит */
+}
+
+/* Thru (этап 15) вкл/выкл в beat, сэмпл evt_x. Звучащее гаснет в этот же сэмпл: при входе — ноты боя (несыгранные
+ * струны отменяются), при выходе — сквозные. Держимый аккорд не ждёт нового нажатия: при входе его клавиши звучат
+ * сразу как есть (с входной силой), при выходе бой начинается, как от нажатия в этот сэмпл (Start, окно аккорда,
+ * рисунок с первого шага). */
+static void sync_thru(strum *s, double beat)
+{
+    bool want = param(s, STRUM_I_THRU) >= 0.5;
+    if (want == s->thru) return;
+    s->thru = want;
+    voices_all_off(&s->voices, beat, emit, s);
+    hit_cancel(s, s->blk_sample + s->evt_x);
+    s->npend = 0;
+    s->running = false;
+    s->win_open = false;
+    s->release_pending = false;
+    if (s->chord.n == 0) return;
+    if (want) {
+        s->emit_thru = true;
+        for (int i = 0; i < s->chord.n; ++i)
+            voices_note_on(&s->voices, beat, s->chord.held[i].ch, s->chord.held[i].key, s->chord.held[i].vel, INFINITY, emit, s);
+        s->emit_thru = false;
+    } else
+        open_window(s, beat);
 }
 
 /* Всё отпущено: следующего удара нет. */
@@ -253,9 +288,10 @@ static void all_released(strum *s)
 /* Chord Change «заново»: бой останавливается сразу, нажатие в том же сэмпле начинает его с первого шага рисунка.
  * «Продолжать сетку»: остановка решается после всех событий сэмпла — новый аккорд, нажатый в этом же
  * сэмпле, продолжает бой, как легато внахлёст. */
-static void note_off(strum *s, int ch, int key)
+static void note_off(strum *s, double beat, int ch, int key)
 {
     chord_release(&s->chord, ch, key);
+    if (s->thru) { voices_off_key(&s->voices, beat, ch, key, emit, s); return; }   /* по высоте, не по аккорду */
     if (s->chord.n > 0) return;
     if (param(s, STRUM_I_CHORD_CHANGE) >= 0.5) s->release_pending = true;
     else all_released(s);
@@ -290,6 +326,11 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
         voices_all_off(&s->voices, start_beat, emit, s);
         s->kill_sounding = false;
     }
+    s->evt_x = 0;
+    /* Thru сменили между блоками (окно, flush) — с сэмпла 0; есть события в сэмпле 0 — после их note-off */
+    s->emit_now = true;                                 /* пока разбираются события: выход только от Thru */
+    if (nin == 0 || in[0].time > 0) sync_thru(s, start_beat);
+    s->emit_now = false;
     int i = 0;
     while (i < nin) {
         uint32_t x = in[i].time < s->blk_frames ? in[i].time : s->blk_frames - 1;
@@ -297,9 +338,10 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
         while (j < nin && (in[j].time < s->blk_frames ? in[j].time : s->blk_frames - 1) == x) ++j;
         advance(s, x);
         s->evt_x = x;
+        s->emit_now = true;
         double beat = start_beat + x / samples_per_beat;
         for (int k = i; k < j; ++k) s->cls[k] = (uint8_t)order_class(s, &in[k]);
-        for (int cls = 0; cls < 4; ++cls)
+        for (int cls = 0; cls < 4; ++cls) {
             for (int k = i; k < j; ++k) {
                 if (s->cls[k] != cls) continue;
                 const strum_in *e = &in[k];
@@ -309,13 +351,18 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
                 } else if (e->type == STRUM_IN_NOTE_ON) {
                     note_on(s, beat, e->ch, e->key, e->vel);
                 } else {
-                    note_off(s, e->ch, e->key);
+                    note_off(s, beat, e->ch, e->key);
                 }
             }
+            /* после note-off нот, нажатых раньше, и до note-on: отпущенная в этом сэмпле клавиша не звучит
+             * нулевой длины, новая — уже по новому режиму */
+            if (cls == 1) sync_thru(s, beat);
+        }
         if (s->release_pending) {
             s->release_pending = false;
             if (s->chord.n == 0) all_released(s);
         }
+        s->emit_now = false;
         i = j;
     }
     advance(s, s->blk_frames);                          /* что дальше — ждёт следующего блока */
