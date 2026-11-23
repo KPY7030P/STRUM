@@ -41,7 +41,7 @@ double strum_rand(uint32_t *seed);
 #define STRUM_WINDOW 0.95
 void strum_layout(const strum_stroke *st, int n, double window,
                   const strum_feel *feel, const float in_vel[], double off[], float vel[]);
-/* То же с x струн из массива (этап 20, номера порядка: x = (номер − 1)/(наибольший − 1)). strum_layout — это она
+/* То же с x струн из массива (этап 20, номера порядка: x = (номер − наименьший)/(наибольший − наименьший)). strum_layout — это она
  * с x = k/(N−1). */
 void strum_layout_x(const strum_stroke *st, int n, const double x[], double window,
                     const strum_feel *feel, const float in_vel[], double off[], float vel[]);
