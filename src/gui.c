@@ -46,8 +46,8 @@ static const char *const k_dir_name[STRUM_STEP_TYPES] = { "DOWN", "UP", "MUTE", 
 /* ---------- раскладка (ui-concept, раздел 2) ---------- */
 #define LX 52
 #define LW 404
-#define LY 42
-#define LH 110
+#define LY 35            /* этап 20: шапка ленты тоньше (HDH 9), 7 px — ленте сверху; низ ленты 151 */
+#define LH 117
 #define TY 156
 #define R1 174
 #define FY 224
@@ -101,8 +101,9 @@ typedef struct { cellref r; int x, y, w, h; bool off; const char *label; } cellb
 #define MAX_CELLS 8
 
 /* ---------- элементы под мышью ---------- */
-enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO, E_THRU, E_TWELVE };   /* E_IO: 0 дискета, 1 папка; E_THRU — логотип;
-                                                                     * E_TWELVE — 6 / 12 струн */
+enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO, E_THRU, E_TWELVE,   /* E_IO: 0 дискета, 1 папка;
+       E_ORDBTN, E_ORD };   /* E_THRU — логотип; E_TWELVE — 6 / 12 струн; этап 20: кнопка порядка; окошко номера: i — шаг,
+                             * r.id — струна по высоте (r.ck CK_FIELD) */
 typedef struct { int kind, i; cellref r; } elem;
 
 struct strum_gui {
@@ -127,6 +128,7 @@ struct strum_gui {
         unsigned load_version;       /* state.load посреди протяжки: удар — бросить, параметр — закрыть END */
     } drag;
     struct { bool on; elem el; char text[8]; bool bad; HWND prev_focus; } entry;
+    bool     order;           /* этап 20: лента правит порядок струн (окошки номеров); вид окна, не сохраняется */
     char     msg[40];
     DWORD    msg_t;
     char     stuck[40];       /* подвал: «LINK: STEP 5 IS AT 127» */
@@ -191,7 +193,7 @@ static double fget(const strum_step *s, int sf)
 static void fset(strum_step *s, int sf, double v)
 {
     switch (sf) {
-    case STRUM_SF_STR:   s->str = (int)v; break;
+    case STRUM_SF_STR:   s->str = (int)v; s->pick = 0; break;   /* этап 20: новый STR — порядок по умолчанию */
     case STRUM_SF_TIME:  s->st.time = v; break;
     case STRUM_SF_SHAPE: s->st.shape = v; break;
     case STRUM_SF_START: s->st.start = v; break;
@@ -293,7 +295,7 @@ static void cell_name(cellref r, char *buf, size_t cap)
 static bool same_ref(cellref a, cellref b) { return a.ck == b.ck && a.id == b.id; }
 static bool same_elem(elem a, elem b)
 {
-    return a.kind == b.kind && a.i == b.i && ((a.kind != E_CELL && a.kind != E_LANE) || same_ref(a.r, b.r));
+    return a.kind == b.kind && a.i == b.i && ((a.kind != E_CELL && a.kind != E_LANE && a.kind != E_ORD) || same_ref(a.r, b.r));
 }
 
 /* Ячейки открытой вкладки: та же функция для рисования и для попадания мыши. */
@@ -360,6 +362,15 @@ static int lane_stroke(strum_gui *g, const lanegeo *lg, const strum_step *sp, in
     double t1 = (j + 1) * lg->step + swing_of(g, j + 1, lg->step);
     return strum_step_layout(sp, 6, lg->bpms, STRUM_WINDOW * (t1 - t0), P(g, STRUM_I_GATE) * lg->step, NULL, NULL,
                              str, off, vel, len);
+}
+
+/* Номер порядка струны i шага (этап 20): свой или по умолчанию для направления и STR. */
+static int ord_of(const strum_step *sp, int i)
+{
+    if (sp->pick) return sp->ord[i];
+    uint8_t d[STRUM_CHORD_NOTES];
+    strum_step_default_ord(sp, d);
+    return d[i];
 }
 
 /* Окно удара шага j на ленте, px (этап 14): TIME 100 % и разброс HUM T — до его края. */
@@ -604,9 +615,13 @@ static void draw_header(strum_gui *g)
 
 /* Ячейка шага j в шапке ленты: колонка ленты, y HDY…HDY+HDH−1 (1 px до линии под шапкой и до ленты). */
 #define HDY 25
-#define HDH 16
+#define HDH 9            /* этап 20 (art-director): 16 → 9, значки прежние */
 static int head_x0(const lanegeo *lg, int j) { return LX + (int)lround(j * lg->sw); }
 static int head_x1(const lanegeo *lg, int j, int len) { return j + 1 < len ? head_x0(lg, j + 1) : LX + LW; }
+/* Окошко номера (этап 20): 11×11 по центру колонки шага, на струне. */
+static int ord_cx(const lanegeo *lg, int j, int len) { return head_x0(lg, j) + (head_x1(lg, j, len) - head_x0(lg, j)) / 2; }
+#define ORD_BX 6         /* кнопка ORDER: в строку с шапкой ленты, над именами струн */
+#define ORD_BW 40
 
 static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel)
 {
@@ -619,11 +634,16 @@ static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt,
         bool on = j == sel, h = hov(g, E_STEP, j);
         if (on || h) fill(bx + 1, HDY, cw - 1, HDH, on ? k_dir[t][HI] : C_SELBG);
         uint32_t c = on ? C_BG : h ? k_dir[t][HI] : k_dir[t][MID];
-        if (t == STRUM_STEP_D) arrow(bx + (cw - 9) / 2, 30, true, c);
-        else if (t == STRUM_STEP_U) arrow(bx + (cw - 9) / 2, 30, false, c);
-        else if (t == STRUM_STEP_X) cross(bx + cw / 2, 32, 2, c);
-        else fill(bx + cw / 2 - 1, 32, 2, 2, c);
+        if (t == STRUM_STEP_D) arrow(bx + (cw - 9) / 2, 27, true, c);
+        else if (t == STRUM_STEP_U) arrow(bx + (cw - 9) / 2, 27, false, c);
+        else if (t == STRUM_STEP_X) cross(bx + cw / 2, 29, 2, c);
+        else fill(bx + cw / 2 - 1, 29, 2, 2, c);
     }
+    /* кнопка ORDER (этап 20): включена — как Release Stops и слот */
+    bool oh = hov(g, E_ORDBTN, 0);
+    fill(ORD_BX, HDY, ORD_BW, HDH, g->order ? C_TEXT : C_CELL);
+    if (oh && !g->order) rim(ORD_BX, HDY, ORD_BW, HDH, C_RIM);
+    text("ORDER", ORD_BX + 5, HDY + 1, g->order ? C_BG : oh ? C_TEXT : C_LABEL, 1);
     snprintf(buf, sizeof buf, "%d", len);
     text_c(buf, 457, 22, 31, C_TEXT, 1);
     text("-", 458, 41, len <= 1 ? C_DIM : hov(g, E_LEN, -1) ? C_TEXT : C_LABEL, 1);
@@ -652,6 +672,25 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
         }
     }
     g_cx0 = LX; g_cx1 = LX + LW;                        /* ноты, Gate и HUM T не вылезают на имена струн */
+    if (g->order) {                                     /* этап 20: окошки номеров вместо ударов */
+        for (int j = 0; j < len; ++j) {
+            const strum_step *sp = &pt->step[j];
+            if (sp->type == STRUM_STEP_REST) continue;
+            int cx = ord_cx(lg, j, len);
+            const uint32_t *dc = k_dir[sp->type];
+            for (int i = 0; i < 6; ++i) {
+                int v = ord_of(sp, i), y = row_y(i);
+                bool dr = g->drag.on && g->drag.el.kind == E_ORD && g->drag.el.i == j && g->drag.el.r.id == i;
+                bool h = !g->drag.on && g->hover.kind == E_ORD && g->hover.i == j && g->hover.r.id == i;
+                fill(cx - 5, y - 5, 11, 11, dr ? C_EDIT : v ? C_CELL : j == sel ? C_SELBG : C_LANE);
+                if (dr || h || !v) rim(cx - 5, y - 5, 11, 11, dr ? C_TEXT : C_RIM);
+                if (v) { char d[2] = { (char)('0' + v), 0 }; text(d, cx - 2, y - 3, dr ? C_TEXT : j == sel ? dc[HI] : dc[MID], 1); }
+                else cross(cx, y, 2, C_DIM);
+            }
+        }
+        g_cx0 = 0; g_cx1 = W;
+        len = 0;                                        /* удары не рисуются; курсор игры — ниже */
+    }
     for (int j = 0; j < len; ++j) {
         const strum_step *sp = &pt->step[j];
         int str[6]; double off[6], nl; float vel[6];
@@ -686,8 +725,22 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
             if (j == lv->cut_step && (lv->cut_rows >> str[k] & 1)) rim(px, top, 3, h, dc[MID]);   /* отменена */
             else fill(px, top, 3, h, c);
         }
+        /* этап 20: струна, которая в шаге не играет (номер 0), — крестик в начале удара; изменённый порядок —
+         * номер мелко справа сверху от ноты (у края колонки — слева) */
+        if (sp->type == STRUM_STEP_REST) continue;
+        unsigned played = 0;
+        for (int k = 0; k < m; ++k) played |= 1u << str[k];
+        for (int i = 0; i < 6; ++i) if (!(played >> i & 1)) cross(lg->xs[j] + 3, row_y(i), 2, C_LABEL);
+        if (!sp->pick) continue;
+        int cend = head_x1(lg, j, len);
+        for (int k = 0; k < m; ++k) {
+            int px = lg->xs[j] + 2 + (int)lround(off[k] * lg->u), y = row_y(str[k]);
+            char d[2] = { (char)('0' + sp->ord[str[k]]), 0 };
+            text(d, px + 9 > cend ? px - 6 : px + 4, y - 9, j == sel ? C_TEXT : C_LABEL, 1);
+        }
     }
     g_cx0 = 0; g_cx1 = W;
+    len = pat_len(pt);
     if (lv->cursor && lv->slot == cur_slot(g)) {        /* курсор игры: внутри играющего шага, со swing */
         int j = lv->step % len;
         int x0 = lg->xs[j], x1 = j + 1 < len ? lg->xs[j + 1] : LX + LW;
@@ -840,6 +893,20 @@ static elem hit(strum_gui *g, int x, int y)
     for (int i = 0; i < 2; ++i) if (in(x, y, IOX + 18 * i, 3, 16, 18)) { e.kind = E_IO; e.i = i; return e; }
     int len = pat_len(cur_pat(g));
     double sw = (double)LW / len;
+    if (in(x, y, 0, HDY - 1, LX, 18)) { e.kind = E_ORDBTN; return e; }
+    if (g->order && in(x, y, LX, LY, LW, LH)) {         /* этап 20: окошко номера (±5 px) или колонка шага */
+        int j = (int)floor((x - LX) / sw);
+        if (j < 0) j = 0;
+        if (j >= len) j = len - 1;
+        e.kind = E_LANE; e.i = j; e.r = (cellref){ -1, 0 };
+        if (cur_pat(g)->step[j].type == STRUM_STEP_REST) return e;
+        lanegeo lg;
+        lane_geo(g, &lg, len);
+        int cx = ord_cx(&lg, j, len);
+        for (int i = 0; i < 6; ++i)
+            if (abs(x - cx) <= 5 && abs(y - row_y(i)) <= 5) { e.kind = E_ORD; e.r = (cellref){ CK_FIELD, i }; break; }
+        return e;
+    }
     if (in(x, y, 456, 38, 10, 12)) { e.kind = E_LEN; e.i = -1; return e; }
     if (in(x, y, 470, 38, 10, 12)) { e.kind = E_LEN; e.i = 1; return e; }
     if (in(x, y, 457, 25, 22, 12)) { e.kind = E_LENLBL; return e; }
@@ -895,6 +962,15 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
         return;
     }
     if (g->stuck[0]) { snprintf(buf, cap, "%s", g->stuck); return; }
+    const elem *oe = g->drag.on ? &g->drag.el : &g->hover;
+    if (oe->kind == E_ORD) {                            /* этап 20; струна по-гитарному: 1 — верхняя */
+        int v = ord_of(&cur_pat(g)->step[oe->i], oe->r.id);
+        char vs[8];
+        if (v) snprintf(vs, sizeof vs, "%d", v); else snprintf(vs, sizeof vs, "OFF");
+        if (g->drag.on) snprintf(buf, cap, "STEP %d STRING %d: %s", oe->i + 1, 6 - oe->r.id, vs);
+        else snprintf(buf, cap, "STEP %d STRING %d: %s. DRAG/WHEEL: CHANGE, DOUBLE-CLICK: DEFAULT", oe->i + 1, 6 - oe->r.id, vs);
+        return;
+    }
     if (g->drag.on) {
         cell_name(g->drag.el.r, nm, sizeof nm);
         cell_text(g, g->drag.el.r, cell_value(g, g->drag.el.r), v, sizeof v);
@@ -941,8 +1017,13 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
     case E_STEP:
         snprintf(buf, cap, "STEP %d %s. CLICK: SELECT, AGAIN: CHANGE TYPE", e->i + 1, k_dir_name[pt->step[e->i].type]);
         break;
+    case E_ORDBTN:
+        snprintf(buf, cap, "%s", g->order ? "ORDER ON: DRAG OR WHEEL A NUMBER. DOUBLE-CLICK: DEFAULT. 0: STRING OFF"
+                                          : "ORDER: SET WHEN EACH STRING SOUNDS IN THE STROKE");
+        break;
     case E_LANE: {
         const strum_step *sp = &pt->step[e->i];
+        if (g->order && sp->type == STRUM_STEP_REST) { snprintf(buf, cap, "STEP %d REST: NO STRINGS", e->i + 1); break; }
         if (e->r.ck != CK_FIELD) { snprintf(buf, cap, "STEP %d %s. CLICK: SELECT", e->i + 1, k_dir_name[sp->type]); break; }
         if (e->r.id == STRUM_SF_SHAPE)
             snprintf(buf, cap, "STEP %d: SHAPE %.0f  TIME %.0f%%. DRAG: UP/DOWN SHAPE, LEFT/RIGHT TIME", e->i + 1,
@@ -1025,6 +1106,23 @@ static bool field_edit(strum_gui *g, int sf, const double base[], double want, b
     return changed;
 }
 
+/* Номер порядка струны i шага j (этап 20). Первая правка пишет номера по умолчанию и ставит pick; номера снова как по
+ * умолчанию — pick 0. LINK номера не разносит. true — изменилось. */
+static bool ord_set(strum_gui *g, int j, int i, int v, bool first)
+{
+    strum_step *sp = &cur_pat(g)->step[j];
+    if (v < 0) v = 0;
+    if (v > STRUM_ORD_MAX) v = STRUM_ORD_MAX;
+    if (ord_of(sp, i) == v) return false;
+    uint8_t d[STRUM_CHORD_NOTES];
+    strum_step_default_ord(sp, d);
+    if (!sp->pick) memcpy(sp->ord, d, sizeof d);
+    sp->ord[i] = (uint8_t)v;
+    sp->pick = memcmp(sp->ord, d, sizeof d) != 0;
+    bank_edited(g, first);
+    return true;
+}
+
 static void field_base(strum_gui *g, int sf, double base[])
 {
     const strum_pattern *pt = cur_pat(g);
@@ -1097,10 +1195,16 @@ static bool drag_valid(strum_gui *g)
     return true;
 }
 
+#define ORD_PPX 8        /* протяжка номера: 8 px на единицу, вверх — больше */
 static void drag_move(strum_gui *g, int x, int y, bool fine)
 {
     if (!drag_valid(g)) return;
     double dy = (g->drag.y0 - y) * (fine ? 0.2 : 1.0);
+    if (g->drag.el.kind == E_ORD) {
+        if (ord_set(g, g->drag.el.i, g->drag.el.r.id, (int)lround(g->drag.v0 + dy / ORD_PPX), !g->drag.dirty_sent))
+            g->drag.dirty_sent = true;
+        return;
+    }
     cellref r = g->drag.el.r;
     if (r.ck == CK_PARAM) {
         int idx = strum_param_index((uint32_t)r.id);
@@ -1278,12 +1382,29 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
             ns.str = sp->str;
             ns.st.time = sp->st.time;                   /* этап 14: вниз ↔ вверх — тот же удар; глушение и пауза */
             ns.st.shape = sp->st.shape;                 /* их не читают, по кругу они не теряются */
+            ns.pick = sp->pick;                         /* этап 20: номера — моменты, при D ↔ U не зеркалятся */
+            memcpy(ns.ord, sp->ord, sizeof ns.ord);
             *sp = ns;
             bank_edited(g, true);
         }
         g->m.view->sel = e.i; g->m.view->tab = STRUM_TAB_STROKE;
         redraw(g);
         break;
+    case E_ORDBTN: g->order = !g->order; redraw(g); break;
+    case E_ORD: {                                       /* этап 20: протяжка номера; двойной щелчок — по умолчанию */
+        g->m.view->sel = e.i; g->m.view->tab = STRUM_TAB_STROKE;
+        redraw(g);
+        strum_step *sp = &pt->step[e.i];
+        if (again) {
+            uint8_t d[STRUM_CHORD_NOTES];
+            strum_step_default_ord(sp, d);
+            ord_set(g, e.i, e.r.id, d[e.r.id], true);
+            break;
+        }
+        drag_start(g, e, x, y, 0);
+        g->drag.v0 = ord_of(sp, e.r.id);
+        break;
+    }
     case E_LANE:                                        /* выбрать шаг; за удар — правка (этап 9) */
         g->m.view->sel = e.i; g->m.view->tab = STRUM_TAB_STROKE;
         redraw(g);
@@ -1329,6 +1450,7 @@ static void on_wheel(strum_gui *g, int x, int y, int clicks, bool shift)
         switch (e.kind) {
         case E_DIV: case E_ITEM: edit_once(g, STRUM_I_DIVISION, P(g, STRUM_I_DIVISION) - dir); break;   /* вверх — к 1/1 */
         case E_SLOT: edit_once(g, STRUM_I_SLOT, (cur_slot(g) - dir + STRUM_SLOTS) % STRUM_SLOTS); break;
+        case E_ORD: ord_set(g, e.i, e.r.id, ord_of(&cur_pat(g)->step[e.i], e.r.id) + dir, true); break;   /* этап 20 */
         case E_CELL: {
             cellref r = e.r;
             double v = cell_value(g, r);
@@ -1473,7 +1595,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         if (LOWORD(lp) == HTCLIENT) {
             bool lane = g->drag.on ? g->drag.el.kind == E_LANE : g->hover.kind == E_LANE && g->hover.r.ck == CK_FIELD;
             int sf = g->drag.on ? g->drag.el.r.id : g->hover.r.id;
-            bool ns = g->drag.on || (g->hover.kind == E_CELL && !cell_is_list(g->hover.r)) || lane;
+            bool ns = g->drag.on || (g->hover.kind == E_CELL && !cell_is_list(g->hover.r)) || lane || g->hover.kind == E_ORD;
             bool all = lane && sf == STRUM_SF_SHAPE;      /* SHAPE и TIME — во все стороны */
             SetCursor(LoadCursor(NULL, all ? IDC_SIZEALL : ns ? IDC_SIZENS : IDC_ARROW));
             return TRUE;
