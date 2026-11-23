@@ -101,9 +101,10 @@ typedef struct { cellref r; int x, y, w, h; bool off; const char *label; } cellb
 #define MAX_CELLS 8
 
 /* ---------- элементы под мышью ---------- */
-enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO, E_THRU, E_TWELVE,   /* E_IO: 0 дискета, 1 папка;
-       E_ORDBTN, E_ORD };   /* E_THRU — логотип; E_TWELVE — 6 / 12 струн; этап 20: кнопка порядка (значок); окошко номера: i — шаг,
-                             * r.id — струна по высоте (r.ck CK_FIELD) */
+/* E_IO: 0 дискета, 1 папка; E_THRU — логотип; E_TWELVE — 6 / 12 струн; этап 20: E_ORDBTN — кнопка порядка (значок),
+ * E_ORD — окошко номера: i — шаг, r.id — струна по высоте (r.ck CK_FIELD) */
+enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO, E_THRU, E_TWELVE,
+       E_ORDBTN, E_ORD };
 typedef struct { int kind, i; cellref r; } elem;
 
 struct strum_gui {
@@ -562,7 +563,7 @@ static void icon_io(int x, int y, int open, uint32_t c)
 
 static bool hov(strum_gui *g, int kind, int i) { return g->hover.kind == kind && g->hover.i == i; }
 
-#define TWX 17    /* ячейка 6 / 12 струн: над столбцом имён нот, на высоте шапки ленты (HDY, HDH) */
+#define TWX 4     /* ячейка 6 / 12 струн: угол над именами нот, ряд шапки ленты; с этапа 20 — слева (art-director) */
 #define TWY 25
 #define TWW 18
 #define TWH 16
@@ -620,7 +621,7 @@ static int head_x0(const lanegeo *lg, int j) { return LX + (int)lround(j * lg->s
 static int head_x1(const lanegeo *lg, int j, int len) { return j + 1 < len ? head_x0(lg, j + 1) : LX + LW; }
 /* Окошко номера (этап 20): 11×11 по центру колонки шага, на струне. */
 static int ord_cx(const lanegeo *lg, int j, int len) { return head_x0(lg, j) + (head_x1(lg, j, len) - head_x0(lg, j)) / 2; }
-#define ORD_BX 6         /* кнопка порядка: в строку с шапкой ленты, над именами струн; значок 1-2-3 лесенкой */
+#define ORD_BX 33        /* кнопка порядка: справа в углу, вплотную к шапке шагов; значок 1-2-3 лесенкой */
 #define ORD_BW 17
 
 static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel)
@@ -892,12 +893,12 @@ static elem hit(strum_gui *g, int x, int y)
     if (in(x, y, DVX, DVY, DVW, DVH)) { e.kind = E_DIV; return e; }
     if (in(x, y, RELX, 3, 18, 18)) { e.kind = E_REL; return e; }
     if (in(x, y, 4, 3, 64, 18)) { e.kind = E_THRU; return e; }
-    if (in(x, y, TWX, TWY, TWW, TWH)) { e.kind = E_TWELVE; return e; }
+    if (in(x, y, 0, HDY - 1, 28, 21)) { e.kind = E_TWELVE; return e; }   /* угол делят 6 / 12 и порядок по x 28 */
     for (int i = 0; i < STRUM_SLOTS; ++i) if (in(x, y, SLOTX + 18 * i, 3, 16, 18)) { e.kind = E_SLOT; e.i = i; return e; }
     for (int i = 0; i < 2; ++i) if (in(x, y, IOX + 18 * i, 3, 16, 18)) { e.kind = E_IO; e.i = i; return e; }
     int len = pat_len(cur_pat(g));
     double sw = (double)LW / len;
-    if (in(x, y, 0, HDY - 1, LX, 18)) { e.kind = E_ORDBTN; return e; }
+    if (in(x, y, 28, HDY - 1, LX - 28, 21)) { e.kind = E_ORDBTN; return e; }
     if (g->order && in(x, y, LX, LY, LW, LH)) {         /* этап 20: окошко номера (±5 px) или колонка шага */
         int j = (int)floor((x - LX) / sw);
         if (j < 0) j = 0;

@@ -484,21 +484,21 @@ static void t_param_cells(inst *x)
     process(x->p, 64);
     CHECK(value(x, STRUM_P_THRU) == 0 && gestures(STRUM_P_THRU).end == 1, "Thru обратно: %g", value(x, STRUM_P_THRU));
     reset_out();
-    /* этап 19: ячейка 6 / 12 струн (17, 25, 18, 16), значок: три черты на фоне → щелчок → три пары черт в ячейке C_CELL,
+    /* этап 19: ячейка 6 / 12 струн (4, 25, 18, 16; этап 20 — слева), значок: три черты на фоне → щелчок → три пары черт в ячейке C_CELL,
      * жест; обратно */
     grab(x);
-    CHECK(pix(x, 33, 27) == 0x121110 && pix(x, 25, 33) == 0x9A9086 && pix(x, 25, 34) == 0x121110 && value(x, STRUM_P_TWELVE) == 0,
-          "6 струн: фон %06x, черта %06x", pix(x, 33, 27), pix(x, 25, 33));
-    click(x, 26, 33, 0);
+    CHECK(pix(x, 20, 27) == 0x121110 && pix(x, 12, 33) == 0x9A9086 && pix(x, 12, 34) == 0x121110 && value(x, STRUM_P_TWELVE) == 0,
+          "6 струн: фон %06x, черта %06x", pix(x, 20, 27), pix(x, 12, 33));
+    click(x, 13, 33, 0);
     process(x->p, 64);
     c = gestures(STRUM_P_TWELVE);
     CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_TWELVE) == 1, "12 струн щелчком: %g (%d/%d)", value(x, STRUM_P_TWELVE), c.begin, c.end);
     grab(x);
-    CHECK(pix(x, 33, 27) == 0x201D1A && pix(x, 25, 32) == 0xECE4D8 && pix(x, 25, 34) == 0xECE4D8 && pix(x, 25, 33) == 0x201D1A && pix(x, 25, 36) == 0x201D1A,
-          "12 струн: ячейка %06x, пара %06x/%06x, зазор %06x", pix(x, 33, 27), pix(x, 25, 32), pix(x, 25, 34), pix(x, 25, 33));
+    CHECK(pix(x, 20, 27) == 0x201D1A && pix(x, 12, 32) == 0xECE4D8 && pix(x, 12, 34) == 0xECE4D8 && pix(x, 12, 33) == 0x201D1A && pix(x, 12, 36) == 0x201D1A,
+          "12 струн: ячейка %06x, пара %06x/%06x, зазор %06x", pix(x, 20, 27), pix(x, 12, 32), pix(x, 12, 34), pix(x, 12, 33));
     save_bmp("window-12-strings");
     reset_out();
-    click(x, 26, 33, 0);
+    click(x, 13, 33, 0);
     process(x->p, 64);
     CHECK(value(x, STRUM_P_TWELVE) == 0 && gestures(STRUM_P_TWELVE).end == 1, "12 струн обратно: %g", value(x, STRUM_P_TWELVE));
     reset_out();
@@ -1274,7 +1274,7 @@ static void t_lane(inst *x)
     process(x->p, 64);
 }
 
-/* Этап 20: перебор. Кнопка порядка (6, 25, 17×9, значок 1-2-3) над именами струн; с ней на ленте окошки 11×11 с номером по центру
+/* Этап 20: перебор. Кнопка порядка (33, 25, 17×9, значок 1-2-3) над именами струн; с ней на ленте окошки 11×11 с номером по центру
  * колонки шага на струне; протяжка 8 px = 1, колесо ±1, двойной щелчок — номер по умолчанию. Без неё: номер 0 —
  * крестик 5×5 #9A9086 в начале удара, изменённый порядок — номер справа сверху от ноты. Слот 1: шаг 1 вниз
  * (колонка 52…253, окошки x 153), шаг 2 вверх. */
@@ -1287,12 +1287,12 @@ static void t_order(inst *x)
     CHECK(g_bank.slot[0].step[0].type == STRUM_STEP_D && g_bank.slot[0].step[0].str == STRUM_STR_ALL && !g_bank.slot[0].step[0].pick,
           "слот 1, шаг 1: вниз по всем, номера не тронуты");
     grab(x);
-    CHECK(pix(x, 7, 26) == 0x201D1A && pix(x, 10, 26) == 0x9A9086 && pix(x, 55, 70) != 0x9A9086, "кнопка порядка выкл, значок #9A9086; у шага вниз по всем крестиков нет");
+    CHECK(pix(x, 34, 26) == 0x201D1A && pix(x, 37, 26) == 0x9A9086 && pix(x, 55, 70) != 0x9A9086, "кнопка порядка выкл, значок #9A9086; у шага вниз по всем крестиков нет");
     save_bmp("window-order-before");
-    click(x, 20, 29, 0);
+    click(x, 40, 29, 0);
     grab(x);
-    CHECK(pix(x, 7, 26) == 0xECE4D8 && pix(x, 10, 26) == 0x121110 && pix(x, 18, 28) == 0x121110 && pix(x, 24, 26) != 0xECE4D8,
-          "кнопка порядка вкл: заливка, значок цветом фона (1 — x 10, 3 — x 18): %06x", pix(x, 7, 26));
+    CHECK(pix(x, 34, 26) == 0xECE4D8 && pix(x, 37, 26) == 0x121110 && pix(x, 45, 28) == 0x121110 && pix(x, 51, 26) != 0xECE4D8,
+          "кнопка порядка вкл: заливка, значок цветом фона (1 — x 37, 3 — x 45): %06x", pix(x, 34, 26));
     CHECK(pix(x, 148, 47) == 0x201D1A && pix(x, 158, 57) == 0x201D1A && pix(x, 147, 52) != 0x201D1A,
           "окошко 11×11 на струне 6 шага 1: %06x %06x", pix(x, 148, 47), pix(x, 158, 57));
     CHECK(pix(x, 351, 138) == 0x201D1A, "окошко шага 2 (вверх) на струне 1: %06x", pix(x, 351, 138));
@@ -1328,10 +1328,10 @@ static void t_order(inst *x)
     CHECK(pix(x, 153, 70) == 0x5C554D && pix(x, 148, 65) == 0x4A443D, "номер 0 в окошке — крестик, рамка: %06x", pix(x, 153, 70));
     save_bmp("window-order-edit");
     /* обычный режим: крестики у струн 5 и 4, номера на столбиках */
-    click(x, 20, 29, 0);
+    click(x, 40, 29, 0);
     move(x, 470, 230, 0);
     grab(x);
-    CHECK(pix(x, 7, 26) == 0x201D1A, "кнопка порядка выкл");
+    CHECK(pix(x, 34, 26) == 0x201D1A, "кнопка порядка выкл");
     CHECK(pix(x, 55, 70) == 0x9A9086 && pix(x, 55, 88) == 0x9A9086 && pix(x, 53, 68) == 0x9A9086 && pix(x, 55, 52) != 0x9A9086,
           "крестик 5×5 у струн с номером 0: %06x %06x", pix(x, 55, 70), pix(x, 55, 88));
     strum_step_layout(&g_bank.slot[0].step[0], 6, 0.002, 0.95 * 0.5, 0.5, NULL, NULL, str, off, vel, &nl);
@@ -1343,14 +1343,14 @@ static void t_order(inst *x)
     CHECK(lab == 0, "у шага с порядком по умолчанию номеров нет: %d px", lab);
     save_bmp("window-order-labels");
     /* назад к умолчанию: двойные щелчки — pick снова 0 */
-    click(x, 20, 29, 0);
+    click(x, 40, 29, 0);
     for (int i = 0; i < 6; ++i) dblclick(x, 153, 52 + 18 * i);
     read_state(x);
     CHECK(!g_bank.slot[0].step[0].pick, "все номера по умолчанию — порядок снова «не тронут»");
     wheel(x, 153, 142, 1);                              /* струна 1 шага вниз — номер 6: колесо вверх не двигает */
     read_state(x);
     CHECK(!g_bank.slot[0].step[0].pick && g_bank.slot[0].step[1].str == STRUM_STR_HIGH, "колесо у 6: не больше 6");
-    click(x, 20, 29, 0);
+    click(x, 40, 29, 0);
     process(x->p, 64);
 }
 

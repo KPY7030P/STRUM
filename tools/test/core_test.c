@@ -2230,6 +2230,8 @@ static void test37(void)
     char txt[16]; double tv = -1;
     strum_param_to_text(STRUM_I_TWELVE, 1, txt, sizeof txt);
     CHECK(!strcmp(txt, "On") && strum_param_from_text(STRUM_I_TWELVE, "Off", &tv) && tv == 0, "сц.37: текст 12 Strings «%s»", txt);
+}
+
 /* Этап 20: перебор — номера порядка струн в шаге. */
 static strum_step pick_step(int type, double time, double shape, const char *ord)
 {
@@ -2280,6 +2282,21 @@ static void test38(void)
     expect_pick(w, 40, &pt->step[3], 1.5, 0.5, 0); expect_pick(w, 64, &pt->step[3], 1.5, 0.5, 1);
     CHECK(count_on(1.5, 2.0, 120) == 2, "%s: 2 струны (%d)", w, count_on(1.5, 2.0, 120));
     check_pairs("сц.38");
+
+    /* 12 струн (этап 19): копия +12 каждой сыгранной струны — в тот же сэмпл, что своя струна; у молчащих копий нет */
+    scen_param(&s, STRUM_P_TWELVE, 1);
+    run(&s);
+    int orig = 0, paired = 0, copies = 0;
+    for (int i = 0; i < g_nrec; ++i) {
+        if (!g_rec[i].on) continue;
+        if (g_rec[i].copy) { copies++; continue; }
+        orig++;
+        for (int j = 0; j < g_nrec; ++j)
+            if (g_rec[j].on && g_rec[j].copy && g_rec[j].key == g_rec[i].key + 12 && g_rec[j].t == g_rec[i].t) { paired++; break; }
+    }
+    CHECK(orig == 18 && paired == orig && copies == orig, "сц.38: копии 12 струн за своей струной: струн %d, с копией %d, копий %d",
+          orig, paired, copies);
+    check_pairs("сц.38 12 струн");
 
     /* Номера по умолчанию звучат как направление и STR: раскладка с pick 1 = раскладка с pick 0 — на образце из
      * 6 струн и на аккордах из 1-6 нот у STR ALL, LOW (у HIGH — только 6 нот: номера стоят на струнах образца). */
