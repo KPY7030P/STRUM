@@ -1744,7 +1744,7 @@ static void test32(void)
         r = keep;
         if (sv || !strum_bankfile_load(path, &r) || !bank_eq(&bk, &r)) cbad++;
     }
-    CHECK(cbad == 0, "запись прервана на 0..%zu байт: прежний банк цел, ошибок %d", len - 1, cbad);
+    CHECK(cbad == 0, "запись прервана на 0, 1, 8, %zu, %zu байте: прежний банк цел, ошибок %d", len / 2, len - 1, cbad);
     CHECK(_waccess(tmp, 0) == 0, "после падения остался только .tmp");
     CHECK(strum_bankfile_save(path, &nb) && strum_bankfile_load(path, &r) && bank_eq(&nb, &r), "следующая запись поверх старого .tmp");
     CHECK(_waccess(tmp, 0) != 0, "временный файл убран");
