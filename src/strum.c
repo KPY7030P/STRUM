@@ -179,6 +179,32 @@ int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double w
     *len = 0;
     if (sp->type == STRUM_STEP_REST || n <= 0) return 0;
     if (n > STRUM_CHORD_NOTES) n = STRUM_CHORD_NOTES;
+    if (sp->pick) {
+        /* этап 20: номера порядка. Играют струны с номером > 0, по номеру; равные — вместе, между собой в порядке
+         * направления. Номер — момент: x = (номер − меньший)/(больший − меньший) среди играющих струн аккорда
+         * (меньший — первый, больший — через TIME; пропуск номера — пауза в ударе). Глушение: (номер − меньший) раз
+         * по 1.5 мс. */
+        int m = 0, mn = 0, mx = 0;
+        float in_vel[STRUM_CHORD_NOTES];
+        double x[STRUM_CHORD_NOTES];
+        for (int r = 1; r <= STRUM_ORD_MAX; ++r)
+            for (int q = 0; q < n; ++q) {
+                int i = sp->type == STRUM_STEP_U ? n - 1 - q : q;
+                if (sp->ord[i] != r) continue;
+                str[m] = i; in_vel[m] = held_vel ? held_vel[i] : 1.0f; x[m] = r; ++m;
+                if (!mn) mn = r;
+                mx = r;
+            }
+        for (int k = 0; k < m; ++k) x[k] = sp->type == STRUM_STEP_X ? x[k] - mn : mx > mn ? (x[k] - mn) / (mx - mn) : 0.0;
+        if (sp->type == STRUM_STEP_X) {
+            strum_mute_layout_x(sp->st.start, m, x, beats_per_ms, window, feel, in_vel, off, vel);
+            *len = STRUM_MUTE_LEN_MS * beats_per_ms;
+        } else {
+            strum_layout_x(&sp->st, m, x, window, feel, in_vel, off, vel);
+            *len = gate_beats;
+        }
+        return m;
+    }
     /* струны: все, нижние 3, верхние 3 (по высоте) */
     int lo = 0, hi = n;
     if (sp->str == STRUM_STR_LOW && n > 3) hi = 3;

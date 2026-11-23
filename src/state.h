@@ -17,9 +17,11 @@
 #define STRUM_STATE_BLOCK_BANK   3
 
 /* Поля шага в блоке BANK. Номера стабильны навсегда, как id параметров. Поле 3 — TIME в мс (этапы 4-13): больше не
- * пишется, при загрузке — см. state.c. Поле 7 — TIME в % окна удара (этап 14). STRUM_SF_N — сколько полей пишется. */
+ * пишется, при загрузке — см. state.c. Поле 7 — TIME в % окна удара (этап 14). Поля 8-14 — порядок струн (этап 20):
+ * нет их (старые проекты и файлы банка) — pick 0, звук как раньше. STRUM_SF_N — сколько полей пишется. */
 enum { STRUM_SF_TYPE = 1, STRUM_SF_STR, STRUM_SF_TIME_MS, STRUM_SF_SHAPE, STRUM_SF_START, STRUM_SF_END, STRUM_SF_TIME,
-       STRUM_SF_N = 6 };
+       STRUM_SF_PICK, STRUM_SF_ORD1, STRUM_SF_ORD6 = STRUM_SF_ORD1 + 5,   /* этап 20: порядок, ORD1 — низкая струна */
+       STRUM_SF_N = 13 };
 
 /* Вид окна: только окно, ядро о нём не знает (docs/design/gui-tech.md, 4.4). Поля блока VIEW — навсегда. */
 enum { STRUM_VF_TAB = 1, STRUM_VF_SEL, STRUM_VF_LINK, STRUM_VF_N = 3 };
