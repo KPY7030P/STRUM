@@ -483,15 +483,18 @@ static void t_param_cells(inst *x)
     process(x->p, 64);
     CHECK(value(x, STRUM_P_THRU) == 0 && gestures(STRUM_P_THRU).end == 1, "Thru обратно: %g", value(x, STRUM_P_THRU));
     reset_out();
-    /* этап 19: ячейка 6 / 12 струн (6, 25, 40, 16). 6 STR на фоне → щелчок → 12 STR в ячейке C_CELL, жест; обратно */
+    /* этап 19: ячейка 6 / 12 струн (17, 25, 18, 16), значок: три черты на фоне → щелчок → три пары черт в ячейке C_CELL,
+     * жест; обратно */
     grab(x);
-    CHECK(pix(x, 7, 26) == 0x121110 && value(x, STRUM_P_TWELVE) == 0, "6 STR: фон %06x", pix(x, 7, 26));
+    CHECK(pix(x, 33, 27) == 0x121110 && pix(x, 25, 33) == 0x9A9086 && pix(x, 25, 34) == 0x121110 && value(x, STRUM_P_TWELVE) == 0,
+          "6 струн: фон %06x, черта %06x", pix(x, 33, 27), pix(x, 25, 33));
     click(x, 26, 33, 0);
     process(x->p, 64);
     c = gestures(STRUM_P_TWELVE);
     CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_TWELVE) == 1, "12 струн щелчком: %g (%d/%d)", value(x, STRUM_P_TWELVE), c.begin, c.end);
     grab(x);
-    CHECK(pix(x, 7, 26) == 0x201D1A, "12 STR: ячейка C_CELL, а не %06x", pix(x, 7, 26));
+    CHECK(pix(x, 33, 27) == 0x201D1A && pix(x, 25, 32) == 0xECE4D8 && pix(x, 25, 34) == 0xECE4D8 && pix(x, 25, 33) == 0x201D1A && pix(x, 25, 36) == 0x201D1A,
+          "12 струн: ячейка %06x, пара %06x/%06x, зазор %06x", pix(x, 33, 27), pix(x, 25, 32), pix(x, 25, 34), pix(x, 25, 33));
     save_bmp("window-12-strings");
     reset_out();
     click(x, 26, 33, 0);

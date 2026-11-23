@@ -549,9 +549,9 @@ static void icon_io(int x, int y, int open, uint32_t c)
 
 static bool hov(strum_gui *g, int kind, int i) { return g->hover.kind == kind && g->hover.i == i; }
 
-#define TWX 6     /* ячейка 6 / 12 струн: над столбцом имён нот, на высоте шапки ленты (HDY, HDH) */
+#define TWX 17    /* ячейка 6 / 12 струн: над столбцом имён нот, на высоте шапки ленты (HDY, HDH) */
 #define TWY 25
-#define TWW 40
+#define TWW 18
 #define TWH 16
 
 static void draw_header(strum_gui *g)
@@ -591,7 +591,13 @@ static void draw_header(strum_gui *g)
     bool twelve = P(g, STRUM_I_TWELVE) >= 0.5, wh = hov(g, E_TWELVE, 0);
     if (twelve) fill(TWX, TWY, TWW, TWH, C_CELL);
     if (wh) rim(TWX, TWY, TWW, TWH, C_RIM);
-    text_c(twelve ? "12 STR" : "6 STR", TWX, TWW, TWY + 5, twelve || wh ? C_TEXT : C_LABEL, 1);
+    /* значок: три черты-струны (6) или три пары (12, у каждой струны парная); середина пары — на месте одиночной */
+    for (int k = 0; k < 3; ++k) {
+        int y = TWY + 3 + 5 * k;                        /* 28, 33, 38: между парами 2 px, внутри пары 1 px */
+        uint32_t c = twelve || wh ? C_TEXT : C_LABEL;
+        if (twelve) { fill(TWX + 3, y - 1, 12, 1, c); fill(TWX + 3, y + 1, 12, 1, c); }
+        else          fill(TWX + 3, y, 12, 1, c);
+    }
 }
 
 /* Ячейка шага j в шапке ленты: колонка ленты, y HDY…HDY+HDH−1 (1 px до линии под шапкой и до ленты). */
