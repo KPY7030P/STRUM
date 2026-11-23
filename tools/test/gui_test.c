@@ -357,6 +357,43 @@ static void t_frame(inst *x)
     save_bmp("window-stroke");
 }
 
+/* Этап 16: выбранный шаг — ячейка шапки залита HI своего типа, значок цветом фона; наведение — подложка 1B1916.
+ * Слот 1 (DU, 2 шага): шаг 1 — колонка x 52…253, шаг 2 — 254…455; ячейка y 25…40, значки по центру колонки. */
+static void t_header(inst *x)
+{
+    printf("18. шапка ленты: выбранный шаг залит\n");
+    const uint32_t bg = 0x121110, selbg = 0x1B1916;
+    grab(x);
+    CHECK(pix(x, 53, 25) == 0xF0A040 && pix(x, 253, 40) == 0xF0A040 && pix(x, 150, 33) == 0xF0A040,
+          "шаг 1 (вниз) залит янтарём: %06x %06x", pix(x, 53, 25), pix(x, 253, 40));
+    CHECK(pix(x, 53, 24) != 0xF0A040 && pix(x, 53, 41) != 0xF0A040 && pix(x, 52, 30) != 0xF0A040,
+          "зазор 1 px сверху, снизу, линия колонки: %06x %06x %06x", pix(x, 53, 24), pix(x, 53, 41), pix(x, 52, 30));
+    CHECK(pix(x, 148, 30) == bg && pix(x, 156, 30) == bg && pix(x, 152, 34) == bg, "стрелка вниз цветом фона, по центру");
+    CHECK(pix(x, 255, 26) == bg && pix(x, 354, 34) == 0x3A88A0, "шаг 2 не выбран: фона нет, стрелка MID: %06x %06x",
+          pix(x, 255, 26), pix(x, 354, 34));
+    save_bmp("window-head-down");
+    move(x, 300, 32, 0);
+    grab(x);
+    CHECK(pix(x, 255, 26) == selbg && pix(x, 354, 34) == 0x50B8D8, "наведение: подложка и стрелка HI: %06x %06x",
+          pix(x, 255, 26), pix(x, 354, 34));
+    save_bmp("window-head-hover");
+    click(x, 300, 32, 0);
+    read_state(x);
+    grab(x);
+    CHECK(g_view.sel == 1 && pix(x, 255, 25) == 0x50B8D8 && pix(x, 455, 40) == 0x50B8D8 && pix(x, 354, 34) == bg &&
+          pix(x, 350, 30) == 0x50B8D8, "шаг 2 (вверх) выбран: голубая заливка, стрелка цветом фона: %d %06x %06x", g_view.sel,
+          pix(x, 255, 25), pix(x, 354, 34));
+    CHECK(pix(x, 53, 25) == bg && pix(x, 152, 30) == 0xB07830, "шаг 1 снят: фона нет, стрелка MID: %06x %06x", pix(x, 53, 25),
+          pix(x, 152, 30));
+    move(x, 470, 230, 0);
+    grab(x);
+    save_bmp("window-head-up");
+    click(x, 100, 32, 0);                           /* выбор обратно на шаг 1 */
+    move(x, 470, 230, 0);
+    read_state(x);
+    CHECK(g_view.sel == 0, "шаг 1 снова выбран: %d", g_view.sel);
+}
+
 /* Ячейка параметра: протяжка или щелчок → ровно 1 BEGIN, ≥ 1 VALUE, 1 END на её id; get_value = последнее VALUE. */
 static void t_param_cells(inst *x)
 {
@@ -962,6 +999,14 @@ static void t_live(void)
     /* курсор: второй удар (шаг 2 слота DU), 11000 из 12000 сэмплов шага — x = 254 + 185; имена держимого аккорда */
     at_now(&y, 64 + 12000 + 11000);
     CHECK(pix(&y, 439, 150) == 0x8A8178 && pix(&y, 438, 150) != 0x8A8178, "курсор игры в шаге 2: %06x", pix(&y, 439, 150));
+    CHECK(pix(&y, 439, 30) == 0x8A8178, "в шапке невыбранного шага 2 курсор #8A8178: %06x", pix(&y, 439, 30));
+    /* этап 16: на заливке выбранного шага 1 (y 25…40) курсор цветом фона, ниже — #8A8178 */
+    at_now(&y, 64 + 11000);
+    CHECK(pix(&y, 237, 30) == 0x121110 && pix(&y, 237, 25) == 0x121110 && pix(&y, 237, 40) == 0x121110 &&
+          pix(&y, 236, 30) == 0xF0A040 && pix(&y, 237, 41) == 0x8A8178 && pix(&y, 237, 150) == 0x8A8178,
+          "курсор на заливке шага 1 цветом фона: %06x %06x %06x", pix(&y, 237, 30), pix(&y, 237, 41), pix(&y, 237, 150));
+    save_bmp("window-play-cursor-fill");
+    at_now(&y, 64 + 12000 + 11000);
     CHECK(area_has(&y, 6, lane_row_y(0) - 7, 36, 14, 0xA89C8E) && area_has(&y, 6, lane_row_y(5) - 7, 36, 14, 0xA89C8E),
           "имена держимого аккорда #A89C8E");
     save_bmp("window-play-cursor");
@@ -1308,6 +1353,7 @@ int main(int argc, char **argv)
     CHECK(open_window(&x, 1), "окно открылось");
     process(x.p, 64);
     t_frame(&x);
+    t_header(&x);
     t_param_cells(&x);
     t_host_value(&x);
     t_stroke_edit(&x);

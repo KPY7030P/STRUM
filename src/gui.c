@@ -583,18 +583,27 @@ static void draw_header(strum_gui *g)
     fill(0, 23, W, 1, C_LINE);
 }
 
+/* Ячейка шага j в шапке ленты: колонка ленты, y HDY…HDY+HDH−1 (1 px до линии под шапкой и до ленты). */
+#define HDY 25
+#define HDH 16
+static int head_x0(const lanegeo *lg, int j) { return LX + (int)lround(j * lg->sw); }
+static int head_x1(const lanegeo *lg, int j, int len) { return j + 1 < len ? head_x0(lg, j + 1) : LX + LW; }
+
 static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel)
 {
     char buf[8];
+    /* Этап 16 (art-director): выбранный шаг — ячейка шапки залита HI своего типа, значок цветом фона; наведение —
+     * подложка C_SELBG и значок HI. Значки по центру колонки, swing их не двигает: его видно на ленте. */
     for (int j = 0; j < len; ++j) {
         const strum_step *sp = &pt->step[j];
-        int t = sp->type, x = lg->xs[j], bx = LX + (int)lround(j * lg->sw);
-        uint32_t c = j == sel || hov(g, E_STEP, j) ? k_dir[t][HI] : k_dir[t][MID];
-        if (t == STRUM_STEP_D) arrow(x + 2, 28, true, c);
-        else if (t == STRUM_STEP_U) arrow(x + 2, 28, false, c);
-        else if (t == STRUM_STEP_X) cross(x + 6, 30, 2, c);
-        else fill(x + 5, 30, 2, 2, c);
-        if (j == sel) { int w = (int)lround(lg->sw) - 2; fill(bx + 1, 37, w < 4 ? 4 : w, 2, k_dir[t][HI]); }
+        int t = sp->type, bx = head_x0(lg, j), cw = head_x1(lg, j, len) - bx;
+        bool on = j == sel, h = hov(g, E_STEP, j);
+        if (on || h) fill(bx + 1, HDY, cw - 1, HDH, on ? k_dir[t][HI] : C_SELBG);
+        uint32_t c = on ? C_BG : h ? k_dir[t][HI] : k_dir[t][MID];
+        if (t == STRUM_STEP_D) arrow(bx + (cw - 9) / 2, 30, true, c);
+        else if (t == STRUM_STEP_U) arrow(bx + (cw - 9) / 2, 30, false, c);
+        else if (t == STRUM_STEP_X) cross(bx + cw / 2, 32, 2, c);
+        else fill(bx + cw / 2 - 1, 32, 2, 2, c);
     }
     snprintf(buf, sizeof buf, "%d", len);
     text_c(buf, 457, 22, 31, C_TEXT, 1);
@@ -605,7 +614,7 @@ static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt,
 static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel, const livestate *lv)
 {
     fill(LX, LY, LW, LH, C_LANE);
-    fill(LX + (int)lround(sel * lg->sw), LY, (int)lround(lg->sw), LH, C_SELBG);
+    fill(head_x0(lg, sel), LY, head_x1(lg, sel, len) - head_x0(lg, sel), LH, C_SELBG);   /* та же колонка, что в шапке */
     for (int j = 1; j < len; ++j) fill(LX + (int)lround(j * lg->sw), LY, 1, LH, C_LINE);
     for (int i = 0; i < 6; ++i) {
         /* пока ударов не было — образец из 6 струн; потом ряды без нот аккорда — #4A443D */
@@ -667,6 +676,8 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
         int x = x0 + (int)lround(fr * (x1 - x0));
         if (x > LX + LW - 1) x = LX + LW - 1;
         fill(x, 25, 1, LY + LH - 25, C_HEAD);
+        int s0 = head_x0(lg, sel), s1 = head_x1(lg, sel, len);
+        if (x > s0 && x < s1) fill(x, HDY, 1, HDH, C_BG);   /* на заливке выбранного шага C_HEAD не виден */
     }
 }
 
@@ -812,7 +823,7 @@ static elem hit(strum_gui *g, int x, int y)
     if (in(x, y, 456, 38, 10, 12)) { e.kind = E_LEN; e.i = -1; return e; }
     if (in(x, y, 470, 38, 10, 12)) { e.kind = E_LEN; e.i = 1; return e; }
     if (in(x, y, 457, 25, 22, 12)) { e.kind = E_LENLBL; return e; }
-    if (in(x, y, LX, 25, LW, 15) || in(x, y, LX, LY, LW, LH)) {
+    if (in(x, y, LX, HDY, LW, HDH) || in(x, y, LX, LY, LW, LH)) {
         int j = (int)floor((x - LX) / sw);
         if (j < 0) j = 0;
         if (j >= len) j = len - 1;
