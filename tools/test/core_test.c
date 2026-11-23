@@ -4,6 +4,7 @@
 #include "../../src/clock.h"
 #include "../../src/state.h"
 #include "../../src/bankfile.h"
+#include <io.h>
 #include "../../src/hitring.h"
 #include "mockup_chords.h"
 #include <math.h>
@@ -1719,6 +1720,35 @@ static void test32(void)
     /* пустой файл и текст */
     CHECK(put_file(path, (const uint8_t *)"", 0) && !strum_bankfile_load(path, &r) && bank_eq(&keep, &r), "пустой файл");
     CHECK(put_file(path, (const uint8_t *)"hello world, not a bank", 23) && !strum_bankfile_load(path, &r), "текст");
+    /* этап 18: блок BANK из 0 слотов — битый файл, а не заводской банк */
+    uint8_t *z = c;
+    memcpy(z, "STRM", 4); z += 4; z = w32(z, STRUM_STATE_VERSION);
+    z = w32(z, STRUM_STATE_BLOCK_BANK); z = w32(z, 4); z = w32(z, 0);
+    r = keep;
+    CHECK(put_file(path, c, (size_t)(z - c)) && !strum_bankfile_load(path, &r) && bank_eq(&keep, &r), "BANK из 0 слотов отвергнут");
+    CHECK(!strum_state_load_bank(&r, c, (size_t)(z - c)) && bank_eq(&keep, &r), "BANK из 0 слотов: load_bank false");
+    z = c + 8; z = w32(z, STRUM_STATE_BLOCK_BANK); z = w32(z, 0);
+    CHECK(!strum_state_load_bank(&r, c, (size_t)(z - c)) && bank_eq(&keep, &r), "BANK длиной 0 отвергнут");
+    /* этап 18: запись через временный файл — прерванная запись прежний файл не портит */
+    static wchar_t tmp[64];
+    _snwprintf(tmp, 64, L"%ls.tmp", path);
+    static strum_bank nb;
+    nb = bk; nb.slot[3].len = 7;
+    CHECK(strum_bankfile_save(path, &bk), "прежний банк записан");
+    CHECK(_waccess(tmp, 0) != 0, "после записи временного файла нет");
+    int cuts[] = { 0, 1, 8, (int)len / 2, (int)len - 1 }, cbad = 0;
+    for (int i = 0; i < 5; ++i) {
+        strum_bankfile_test_cut = (size_t)cuts[i];
+        bool sv = strum_bankfile_save(path, &nb);
+        strum_bankfile_test_cut = (size_t)-1;
+        r = keep;
+        if (sv || !strum_bankfile_load(path, &r) || !bank_eq(&bk, &r)) cbad++;
+    }
+    CHECK(cbad == 0, "запись прервана на 0..%zu байт: прежний банк цел, ошибок %d", len - 1, cbad);
+    CHECK(_waccess(tmp, 0) == 0, "после падения остался только .tmp");
+    CHECK(strum_bankfile_save(path, &nb) && strum_bankfile_load(path, &r) && bank_eq(&nb, &r), "следующая запись поверх старого .tmp");
+    CHECK(_waccess(tmp, 0) != 0, "временный файл убран");
+    CHECK(!strum_bankfile_save(L"core_test_no_such_dir/x.strumbank", &nb), "запись в несуществующую папку — false");
     _wremove(path);
 }
 
