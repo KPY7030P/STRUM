@@ -614,7 +614,7 @@ static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt,
 static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel, const livestate *lv)
 {
     fill(LX, LY, LW, LH, C_LANE);
-    fill(LX + (int)lround(sel * lg->sw), LY, (int)lround(lg->sw), LH, C_SELBG);
+    fill(head_x0(lg, sel), LY, head_x1(lg, sel, len) - head_x0(lg, sel), LH, C_SELBG);   /* та же колонка, что в шапке */
     for (int j = 1; j < len; ++j) fill(LX + (int)lround(j * lg->sw), LY, 1, LH, C_LINE);
     for (int i = 0; i < 6; ++i) {
         /* пока ударов не было — образец из 6 струн; потом ряды без нот аккорда — #4A443D */
@@ -823,7 +823,7 @@ static elem hit(strum_gui *g, int x, int y)
     if (in(x, y, 456, 38, 10, 12)) { e.kind = E_LEN; e.i = -1; return e; }
     if (in(x, y, 470, 38, 10, 12)) { e.kind = E_LEN; e.i = 1; return e; }
     if (in(x, y, 457, 25, 22, 12)) { e.kind = E_LENLBL; return e; }
-    if (in(x, y, LX, 25, LW, 15) || in(x, y, LX, LY, LW, LH)) {
+    if (in(x, y, LX, HDY, LW, HDH) || in(x, y, LX, LY, LW, LH)) {
         int j = (int)floor((x - LX) / sw);
         if (j < 0) j = 0;
         if (j >= len) j = len - 1;
