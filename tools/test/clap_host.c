@@ -193,9 +193,13 @@ int main(int argc, char **argv)
     if (argc > 3 && !strcmp(argv[2], "--script")) {
         FILE *fp = fopen(argv[3], "r");
         if (!fp) { printf("нет файла %s\n", argv[3]); return 2; }
-        static sev se[65536]; int ns = 0; double tempo = 120, endb = 0, a, b, c; char w[16], line[256];
+        static sev se[65536]; int ns = 0; double tempo = 120, endb = 0, a, b, c; char w[16], line[512], spath[512] = "";
         while (fgets(line, sizeof line, fp) && ns < 65536) {
-            if (sscanf(line, "tempo %lf", &a) == 1) tempo = a;
+            if (!strncmp(line, "state ", 6)) {          /* этап 20: состояние (банк) из файла — до игры */
+                snprintf(spath, sizeof spath, "%s", line + 6);
+                spath[strcspn(spath, "\r\n")] = 0;
+            }
+            else if (sscanf(line, "tempo %lf", &a) == 1) tempo = a;
             else if (sscanf(line, "end %lf", &a) == 1) endb = a;
             else if (sscanf(line, "%15s %lf %lf %lf", w, &a, &b, &c) >= 3) {
                 int kind = !strcmp(w, "on") ? 0 : !strcmp(w, "off") ? 1 : 2;
@@ -205,6 +209,15 @@ int main(int argc, char **argv)
         fclose(fp);
         uint32_t bsz = argc > 4 ? (uint32_t)atoi(argv[4]) : 256;
         const clap_plugin_t *q = make();
+        if (spath[0]) {
+            FILE *sf = fopen(spath, "rb");
+            const clap_plugin_state_t *qs = q->get_extension(q, CLAP_EXT_STATE);
+            if (!sf || !qs) { printf("нет состояния %s\n", spath); return 2; }
+            mlen = fread(mem, 1, sizeof mem, sf); mpos = 0;
+            fclose(sf);
+            clap_istream_t is = { NULL, rd };
+            if (!qs->load(q, &is)) { printf("состояние не принято: %s\n", spath); return 2; }
+        }
         run(q, tempo, se, ns, endb, bsz);
         kill(q);
         for (int i = 0; i < g_nrec; ++i)

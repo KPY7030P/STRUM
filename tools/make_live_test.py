@@ -274,6 +274,9 @@ for uid in (info.find('Uid'), info.find('Preset/Vst3Preset/Uid')):
     for i, v in enumerate(vst3_uid_fields(PLUGIN_CLAP_ID)):
         uid.find(f'Fields.{i}').set('Value', str(v))
 plugin.find('UserName').set('Value', '')
+# Этап 20: состояние плагина — банк тестового проекта (заводской, слот 4 — перебор), hex как пишет Live
+_hex = S.bank_blob().hex().upper()
+info.find('Preset/Vst3Preset/ProcessorState').text = '\n' + '\n'.join(_hex[i:i + 80] for i in range(0, len(_hex), 80)) + '\n'
 # Слоты параметров STRUM: ParameterId = id CLAP (wrapper: VST3 id = CLAP id), Manual = значение по умолчанию 0..1
 plist = plugin.find('ParameterList')
 if not os.path.exists(STRUM_TEMPLATE):
