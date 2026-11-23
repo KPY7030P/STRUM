@@ -25,7 +25,7 @@ static int g_fail, g_checks;
 /* ---------- сценарий: входные события в долях ---------- */
 enum { EV_ON, EV_OFF, EV_PARAM, EV_FORGET, EV_SET };   /* EV_SET: значение между блоками, без события (окно, flush) */
 typedef struct { double beat; int type, key; double value; int param; int host_order; } ev;
-typedef struct { long long t; double beat; bool on; int key; float vel; bool thru; } rec;
+typedef struct { long long t; double beat; bool on; int key; float vel; bool thru, copy; } rec;
 
 typedef struct {
     double tempo;
@@ -106,7 +106,7 @@ static int run(const scen *sc)
         int no = strum_block(&st, start, clock_samples_per_beat(&ck), sc->tempo, (uint32_t)frames, in, nin, out, 4096);
         for (int k = 0; k < no && g_nrec < 8192; ++k) {
             rec *r = &g_rec[g_nrec++];
-            r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel; r->thru = out[k].thru;
+            r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel; r->thru = out[k].thru; r->copy = out[k].copy;
         }
         for (int k = 0; k < st.nhit && g_nhits < 8192; ++k) g_hits[g_nhits++] = st.hit[k];
         if (st.nhit >= STRUM_MAX_HITS) { g_hit_bad++; printf("  записей ударов за блок %d: упёрлись в предел\n", st.nhit); }
@@ -144,7 +144,7 @@ static void check_hits_run(void)
             want[nw].t = (long long)h->at[k]; want[nw].key = h->key[h->row[k]]; nw++;
         }
     }
-    for (int i = 0; i < g_nrec && ng < 8192; ++i) if (g_rec[i].on && !g_rec[i].thru) { got[ng].t = g_rec[i].t; got[ng].key = g_rec[i].key; ng++; }
+    for (int i = 0; i < g_nrec && ng < 8192; ++i) if (g_rec[i].on && !g_rec[i].thru && !g_rec[i].copy) { got[ng].t = g_rec[i].t; got[ng].key = g_rec[i].key; ng++; }
     qsort(want, (size_t)nw, sizeof *want, hiton_cmp);
     qsort(got, (size_t)ng, sizeof *got, hiton_cmp);
     if (nw != ng) bad++;
@@ -362,8 +362,8 @@ static void test5(void)
 {
     printf("сц.5 параметры и сохранение\n");
     strum_params p; strum_params_defaults(&p);
-    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27 };
-    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28 };
+    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     for (int i = 0; i < STRUM_NPARAMS; ++i) {
         CHECK(p.v[i] == def[i], "дефолт id %u = %g, ждали %g", ids[i], p.v[i], def[i]);
         CHECK(strum_param_def_at(i)->id == ids[i], "id по индексу %d: %u, ждали %u", i, strum_param_def_at(i)->id, ids[i]);
@@ -371,7 +371,7 @@ static void test5(void)
     }
     for (uint32_t id = 2; id <= 9; ++id) CHECK(strum_param_index(id) == -1, "id %u этапа 1 остался", id);
     CHECK(strum_param_index(16) == -1, "id 16 (Hum T в мс) остался");
-    CHECK(strum_param_index(28) == -1 && strum_param_index(0) == -1, "неизвестный id");
+    CHECK(strum_param_index(29) == -1 && strum_param_index(0) == -1, "неизвестный id");
     {   /* Start (этап 6): список KEY, 1/16, 1/8, 1/4, BAR; текст туда и обратно */
         char b[32]; double v = -1;
         strum_param_to_text(STRUM_I_START, 4, b, sizeof b);
@@ -769,7 +769,7 @@ static void run_host(const hostsc *h, const hev *e, int ne, int division)
         int no = strum_block(&st, start, clock_samples_per_beat(&ck), ck.tempo, (uint32_t)frames, in, nin, out, 4096);
         for (int k = 0; k < no && g_nrec < 8192; ++k) {
             rec *r = &g_rec[g_nrec++];
-            r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel; r->thru = out[k].thru;
+            r->t = at + out[k].time; r->beat = out[k].beat; r->on = out[k].on; r->key = out[k].key; r->vel = out[k].vel; r->thru = out[k].thru; r->copy = out[k].copy;
         }
     }
 }
@@ -2102,6 +2102,134 @@ static void test36(void)
         check_pairs(what);
     }
 }
+/* Этап 19: 12 струн. Копия +12 — в сэмпл своей струны, та же сила, длина и note-off; нет копии выше 127 и совпадающей
+ * с нотой аккорда; решается на старте удара; в Thru копий нет. */
+static long long off_after(int i)                        /* сэмпл note-off ноты g_rec[i]; −1 — нет */
+{
+    for (int j = i + 1; j < g_nrec; ++j) if (!g_rec[j].on && g_rec[j].key == g_rec[i].key) return g_rec[j].t;
+    return -1;
+}
+/* Каждая копия — пара своей струны (key − 12, не копия, тот же сэмпл и сила, тот же note-off; если струну раньше
+ * оборвал её повтор — копия гаснет позже). Возвращает число копий
+ * с on в [from, to) долей; *bad — копии без пары. */
+static int copies_in(double from, double to, double tempo, int *bad)
+{
+    int c = 0;
+    long long a = beat_to_sample(tempo, from), b = beat_to_sample(tempo, to);
+    for (int i = 0; i < g_nrec; ++i) {
+        if (!g_rec[i].on || !g_rec[i].copy) continue;
+        int o = -1;
+        for (int j = 0; j < g_nrec; ++j)
+            if (g_rec[j].on && !g_rec[j].copy && g_rec[j].key == g_rec[i].key - 12 && g_rec[j].t == g_rec[i].t) o = j;
+        long long fo = o >= 0 ? off_after(o) : -1, fc = off_after(i);
+        /* струну оборвал её повтор в ударе без копии (12 струн выключили): копия доигрывает свою длину */
+        bool cut = false;
+        for (int j = 0; o >= 0 && j < g_nrec; ++j)
+            if (g_rec[j].on && !g_rec[j].copy && g_rec[j].key == g_rec[o].key && g_rec[j].t == fo && j > o) cut = true;
+        if (o < 0 || g_rec[o].vel != g_rec[i].vel || fc < 0 || !(fo == fc || (cut && fc > fo))) ++*bad;
+        if (g_rec[i].t >= a && g_rec[i].t < b) c++;
+    }
+    return c;
+}
+static void test37(void)
+{
+    printf("сц.37 12 струн\n");
+    /* A: 12 струн с начала, 1/2 на 120 (шаг 1 доля), аккорд 48 52 55 60 64 118: у 48 и 52 копии совпадают с 60 и 64,
+     * у 118 — выше 127; копии 67, 72, 76 */
+    static const int CH6[] = { 48, 52, 55, 60, 64, 118 };
+    ev e[40]; int n = chord_evs(e, 0, CH6, 6, 0.0, 4.0, 0);
+    scen s; scen_init(&s, 120, e, n, 6); scen_param(&s, STRUM_P_DIVISION, 1); scen_param(&s, STRUM_P_TWELVE, 1);
+    compare_blocks("сц.37A", &s);
+    s.blocks = (const int[]){ 256 }; s.nblocks = 1;
+    run(&s);
+    g_g0 = 0;
+    for (int k = 0; k < 4; ++k) expect_stroke("сц.37A", 120, CH6, 6, k % 2, k, 1);
+    int bad = 0, got = 0; static const int want[] = { 67, 72, 76 };
+    int nc = copies_in(0, 4, 120, &bad);
+    CHECK(nc == 12 && bad == 0, "сц.37A: копий %d (ждали 12), без пары %d", nc, bad);
+    for (int i = 0; i < g_nrec; ++i)
+        if (g_rec[i].on && g_rec[i].copy) for (int k = 0; k < 3; ++k) got += g_rec[i].key == want[k];
+    CHECK(got == 12, "сц.37A: копии только 67, 72, 76 (%d из 12)", got);
+    CHECK(count_on(0, 6, 120) == 4 * 9, "сц.37A: note-on %d, ждали 36", count_on(0, 6, 120));
+    check_pairs("сц.37A");
+
+    /* B: переключение посреди удара: вкл между 2-й и 3-й струной удара вниз на 2 — этот удар без копий, удар 3 с
+     * копиями; выкл посреди удара вниз на 4 — он доигрывается с копиями, удар 5 без них. Аккорд 48 55 64: копии 60 67 76. */
+    static const int CH3[] = { 48, 55, 64 };
+    double ta = 2 + (my_off(0, 3, 1, 120, 1) + my_off(0, 3, 2, 120, 1)) / 2, tb = ta + 2;
+    n = chord_evs(e, 0, CH3, 3, 0.0, 6.0, 0);
+    e[n++] = (ev){ ta, EV_PARAM, 0, 1, STRUM_P_TWELVE, 0 };
+    e[n++] = (ev){ tb, EV_PARAM, 0, 0, STRUM_P_TWELVE, 0 };
+    scen_init(&s, 120, e, n, 8); scen_param(&s, STRUM_P_DIVISION, 1);
+    compare_blocks("сц.37B", &s);
+    s.blocks = (const int[]){ 256 }; s.nblocks = 1;
+    run(&s);
+    bad = 0;
+    int c01 = copies_in(0, 2, 120, &bad), c2 = copies_in(2, 3, 120, &bad), c3 = copies_in(3, 4, 120, &bad),
+        c4 = copies_in(4, 5, 120, &bad), c5 = copies_in(5, 6, 120, &bad);
+    CHECK(c01 == 0 && c2 == 0 && c3 == 3 && c4 == 3 && c5 == 0 && bad == 0,
+          "сц.37B: копии по ударам 0-1:%d 2:%d 3:%d 4:%d 5:%d (ждали 0 0 3 3 0), без пары %d", c01, c2, c3, c4, c5, bad);
+    check_pairs("сц.37B");
+
+    /* C: висящих нот нет. Gate 4 (ноты звучат через удары); смена аккорда на 2.5 (Chord Change «заново»), стоп
+     * транспорта на 3.3. Затем Release Stops: всё отпущено после 1-й струны удара вверх — она и её копия гаснут своим
+     * Gate, несыгранные струны (и их копии) не звучат. */
+    static const int CH3B[] = { 50, 57, 62 };
+    n = chord_evs(e, 0, CH3, 3, 0.0, 2.5, 0); n = chord_evs(e, n, CH3B, 3, 2.5, 5.0, 0);
+    e[n++] = (ev){ 3.3, EV_FORGET, 0, 0, 0, 0 };
+    scen_init(&s, 120, e, n, 10); scen_param(&s, STRUM_P_DIVISION, 1); scen_param(&s, STRUM_P_GATE, 4); scen_param(&s, STRUM_P_TWELVE, 1);
+    run(&s);
+    bad = 0;
+    nc = copies_in(0, 3.3, 120, &bad);
+    CHECK(nc > 0 && bad == 0 && count_on(3.31, 10, 120) == 0, "сц.37C: смена аккорда, стоп (копий %d, без пары %d)", nc, bad);
+    check_pairs("сц.37C смена и стоп");
+    double tr = 1 + (my_off(1, 3, 0, 120, 1) + my_off(1, 3, 1, 120, 1)) / 2;
+    n = chord_evs(e, 0, CH3, 3, 0.0, tr, 0);
+    scen_init(&s, 120, e, n, 10); scen_param(&s, STRUM_P_DIVISION, 1); scen_param(&s, STRUM_P_GATE, 4); scen_param(&s, STRUM_P_TWELVE, 1);
+    run(&s);
+    bad = 0;
+    nc = copies_in(0, 10, 120, &bad);
+    CHECK(nc == 4 && bad == 0, "сц.37C Release Stops: копий %d (ждали 3 + 1), без пары %d", nc, bad);
+    check_pairs("сц.37C Release Stops");
+
+    /* D: с генератором (MODE TYPE, MAJ) при обоих VOICE: копии идут к нотам генератора, в пару. */
+    for (int v = 0; v < 2; ++v) {
+        static const int ONE[] = { 52 };
+        n = chord_evs(e, 0, ONE, 1, 0.0, 4.0, 0);
+        scen_init(&s, 120, e, n, 6); scen_param(&s, STRUM_P_DIVISION, 1); scen_param(&s, STRUM_P_TWELVE, 1);
+        scen_param(&s, STRUM_P_CHORD_MODE, STRUM_CG_TYPE); scen_param(&s, STRUM_P_VOICE, v);
+        run(&s);
+        bad = 0;
+        nc = copies_in(0, 4, 120, &bad);
+        int ns = count_on(0, 4, 120) - nc;
+        CHECK(nc > 0 && ns > 4 && bad == 0, "сц.37D VOICE %d: струн %d, копий %d, без пары %d", v, ns, nc, bad);
+        check_pairs(v ? "сц.37D PIANO" : "сц.37D GTR");
+    }
+
+    /* E: Thru при 12 струнах — ноты насквозь как есть, копий нет; выход из Thru на 2 — бой снова с копиями. */
+    n = chord_evs(e, 0, CH3, 3, 0.0, 4.0, 0);
+    e[n++] = (ev){ 2, EV_PARAM, 0, 0, STRUM_P_THRU, 0 };
+    scen_init(&s, 120, e, n, 6); scen_param(&s, STRUM_P_DIVISION, 1); scen_param(&s, STRUM_P_TWELVE, 1); scen_param(&s, STRUM_P_THRU, 1);
+    run(&s);
+    bad = 0;
+    int ct = copies_in(0, 2, 120, &bad), ca = copies_in(2, 4, 120, &bad);
+    CHECK(count_on(0, 2, 120) == 3 && ct == 0 && ca == 6 && bad == 0,
+          "сц.37E: в Thru note-on %d, копий %d; после — %d (ждали 3, 0, 6; без пары %d)", count_on(0, 2, 120), ct, ca, bad);
+    check_pairs("сц.37E");
+
+    /* Сохранение: вкл переживает save → load; проект без id 28 (старый) открывается выключенным. */
+    strum_params pv, rv; strum_params_defaults(&pv); pv.v[STRUM_I_TWELVE] = 1;
+    static uint8_t buf[STRUM_STATE_MAX_BYTES]; static strum_bank b, rb; b = strum_factory_bank;
+    size_t len = strum_state_save(&pv, &b, buf, sizeof buf);
+    CHECK(len > 0 && strum_state_load(&rv, &rb, buf, len) && rv.v[STRUM_I_TWELVE] == 1, "сц.37: 12 Strings On сохраняется");
+    int found = 0;
+    for (size_t k = 20; k + 12 <= len && !found; k += 12)   /* записи параметров с байта 20: id (4 байта) + значение (8) */
+        if (buf[k] == 28 && !buf[k + 1] && !buf[k + 2] && !buf[k + 3]) { buf[k] = 0xEE; found = 1; }
+    CHECK(found && strum_state_load(&rv, &rb, buf, len) && rv.v[STRUM_I_TWELVE] == 0, "сц.37: старый проект без id 28 — выкл");
+    char txt[16]; double tv = -1;
+    strum_param_to_text(STRUM_I_TWELVE, 1, txt, sizeof txt);
+    CHECK(!strcmp(txt, "On") && strum_param_from_text(STRUM_I_TWELVE, "Off", &tv) && tv == 0, "сц.37: текст 12 Strings «%s»", txt);
+}
 
 int main(void)
 {
@@ -2114,7 +2242,7 @@ int main(void)
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
     test27(); test28(); test29(); test30(); test31(); test32();
-    test33(); test34(); test35(); test36();
+    test33(); test34(); test35(); test36(); test37();
     test_layout();
     CHECK(g_hit_bad == 0 && g_hit_ons > 1000, "записи ударов = выход: %d прогонов, не совпало %d, note-on %d", g_hit_runs, g_hit_bad, g_hit_ons);
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");

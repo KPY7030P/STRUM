@@ -101,7 +101,8 @@ typedef struct { cellref r; int x, y, w, h; bool off; const char *label; } cellb
 #define MAX_CELLS 8
 
 /* ---------- элементы под мышью ---------- */
-enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO, E_THRU };   /* E_IO: 0 дискета, 1 папка; E_THRU — логотип */
+enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO, E_THRU, E_TWELVE };   /* E_IO: 0 дискета, 1 папка; E_THRU — логотип;
+                                                                     * E_TWELVE — 6 / 12 струн */
 typedef struct { int kind, i; cellref r; } elem;
 
 struct strum_gui {
@@ -550,6 +551,11 @@ static void icon_io(int x, int y, int open, uint32_t c)
 
 static bool hov(strum_gui *g, int kind, int i) { return g->hover.kind == kind && g->hover.i == i; }
 
+#define TWX 17    /* ячейка 6 / 12 струн: над столбцом имён нот, на высоте шапки ленты (HDY, HDH) */
+#define TWY 25
+#define TWW 18
+#define TWH 16
+
 static void draw_header(strum_gui *g)
 {
     char buf[16];
@@ -583,6 +589,17 @@ static void draw_header(strum_gui *g)
     snprintf(buf, sizeof buf, "%.0f", tempo(g));
     text_r(buf, 472, 9, C_LABEL, 1);
     fill(0, 23, W, 1, C_LINE);
+    /* 6 / 12 струн (этап 19): угол над именами нот, ряд шапки ленты. Включённое добавляет звук — оно ярче */
+    bool twelve = P(g, STRUM_I_TWELVE) >= 0.5, wh = hov(g, E_TWELVE, 0);
+    if (twelve) fill(TWX, TWY, TWW, TWH, C_CELL);
+    if (wh) rim(TWX, TWY, TWW, TWH, C_RIM);
+    /* значок: три черты-струны (6) или три пары (12, у каждой струны парная); середина пары — на месте одиночной */
+    for (int k = 0; k < 3; ++k) {
+        int y = TWY + 3 + 5 * k;                        /* 28, 33, 38: между парами 2 px, внутри пары 1 px */
+        uint32_t c = twelve || wh ? C_TEXT : C_LABEL;
+        if (twelve) { fill(TWX + 3, y - 1, 12, 1, c); fill(TWX + 3, y + 1, 12, 1, c); }
+        else          fill(TWX + 3, y, 12, 1, c);
+    }
 }
 
 /* Ячейка шага j в шапке ленты: колонка ленты, y HDY…HDY+HDH−1 (1 px до линии под шапкой и до ленты). */
@@ -818,6 +835,7 @@ static elem hit(strum_gui *g, int x, int y)
     if (in(x, y, DVX, DVY, DVW, DVH)) { e.kind = E_DIV; return e; }
     if (in(x, y, RELX, 3, 18, 18)) { e.kind = E_REL; return e; }
     if (in(x, y, 4, 3, 64, 18)) { e.kind = E_THRU; return e; }
+    if (in(x, y, TWX, TWY, TWW, TWH)) { e.kind = E_TWELVE; return e; }
     for (int i = 0; i < STRUM_SLOTS; ++i) if (in(x, y, SLOTX + 18 * i, 3, 16, 18)) { e.kind = E_SLOT; e.i = i; return e; }
     for (int i = 0; i < 2; ++i) if (in(x, y, IOX + 18 * i, 3, 16, 18)) { e.kind = E_IO; e.i = i; return e; }
     int len = pat_len(cur_pat(g));
@@ -902,6 +920,10 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
     case E_THRU:
         snprintf(buf, cap, "%s", P(g, STRUM_I_THRU) >= 0.5 ? "THRU - NOTES PASS UNCHANGED. CLICK TO STRUM"
                                                           : "STRUM ON - CLICK TO PASS NOTES THROUGH UNCHANGED");
+        break;
+    case E_TWELVE:
+        snprintf(buf, cap, "%s", P(g, STRUM_I_TWELVE) >= 0.5 ? "12 STRINGS: EACH STRING ALSO SOUNDS AN OCTAVE UP. CLICK: 6"
+                                                            : "6 STRINGS. CLICK: 12 - EACH STRING ALSO SOUNDS AN OCTAVE UP");
         break;
     case E_REL:
         snprintf(buf, cap, "%s", P(g, STRUM_I_RELEASE_STOPS) >= 0.5 ? "RELEASE STOPS ON: LETTING GO CANCELS UNPLAYED STRINGS"
@@ -1237,6 +1259,7 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
     case E_DIV: g->menu = true; redraw(g); break;
     case E_REL: edit_once(g, STRUM_I_RELEASE_STOPS, P(g, STRUM_I_RELEASE_STOPS) >= 0.5 ? 0 : 1); break;
     case E_THRU: edit_once(g, STRUM_I_THRU, P(g, STRUM_I_THRU) >= 0.5 ? 0 : 1); break;
+    case E_TWELVE: edit_once(g, STRUM_I_TWELVE, P(g, STRUM_I_TWELVE) >= 0.5 ? 0 : 1); break;
     case E_IO: bank_file(g, e.i == 0); break;
     case E_SLOT:
         if (e.i == slot) break;

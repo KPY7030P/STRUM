@@ -484,6 +484,24 @@ static void t_param_cells(inst *x)
     process(x->p, 64);
     CHECK(value(x, STRUM_P_THRU) == 0 && gestures(STRUM_P_THRU).end == 1, "Thru обратно: %g", value(x, STRUM_P_THRU));
     reset_out();
+    /* этап 19: ячейка 6 / 12 струн (17, 25, 18, 16), значок: три черты на фоне → щелчок → три пары черт в ячейке C_CELL,
+     * жест; обратно */
+    grab(x);
+    CHECK(pix(x, 33, 27) == 0x121110 && pix(x, 25, 33) == 0x9A9086 && pix(x, 25, 34) == 0x121110 && value(x, STRUM_P_TWELVE) == 0,
+          "6 струн: фон %06x, черта %06x", pix(x, 33, 27), pix(x, 25, 33));
+    click(x, 26, 33, 0);
+    process(x->p, 64);
+    c = gestures(STRUM_P_TWELVE);
+    CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_TWELVE) == 1, "12 струн щелчком: %g (%d/%d)", value(x, STRUM_P_TWELVE), c.begin, c.end);
+    grab(x);
+    CHECK(pix(x, 33, 27) == 0x201D1A && pix(x, 25, 32) == 0xECE4D8 && pix(x, 25, 34) == 0xECE4D8 && pix(x, 25, 33) == 0x201D1A && pix(x, 25, 36) == 0x201D1A,
+          "12 струн: ячейка %06x, пара %06x/%06x, зазор %06x", pix(x, 33, 27), pix(x, 25, 32), pix(x, 25, 34), pix(x, 25, 33));
+    save_bmp("window-12-strings");
+    reset_out();
+    click(x, 26, 33, 0);
+    process(x->p, 64);
+    CHECK(value(x, STRUM_P_TWELVE) == 0 && gestures(STRUM_P_TWELVE).end == 1, "12 струн обратно: %g", value(x, STRUM_P_TWELVE));
+    reset_out();
     click(x, 164 + 18 * 2 + 8, 12, 0);         /* слот 3 */
     process(x->p, 64);
     c = gestures(STRUM_P_SLOT);
@@ -500,9 +518,10 @@ static void t_host_value(inst *x)
     printf("4. значение от хоста\n");
     grab(x);
     uint32_t *f1 = malloc(W * H * 4 * x->s * x->s); memcpy(f1, g_frame, (size_t)W * H * 4 * x->s * x->s);
-    static const clap_id ids[] = { STRUM_P_SLOT, STRUM_P_DIVISION, STRUM_P_GATE, STRUM_P_SWING, STRUM_P_THRU, STRUM_P_THRU };
-    static const double vals[] = { 5, 3, 2.5, 60, 1, 0 };   /* Thru (этап 15): автоматизация видна на логотипе */
-    for (int i = 0; i < 6; ++i) {
+    static const clap_id ids[] = { STRUM_P_SLOT, STRUM_P_DIVISION, STRUM_P_GATE, STRUM_P_SWING, STRUM_P_THRU, STRUM_P_THRU,
+                                   STRUM_P_TWELVE, STRUM_P_TWELVE };
+    static const double vals[] = { 5, 3, 2.5, 60, 1, 0, 1, 0 };   /* Thru (этап 15), 12 струн (этап 19): автоматизация видна */
+    for (int i = 0; i < 8; ++i) {
         reset_out();
         push_param(ids[i], vals[i]);
         process(x->p, 64);

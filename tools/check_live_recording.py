@@ -12,7 +12,8 @@
 кода плагина): рисунки слотов (вниз, вверх, глушение, пауза, часть струн), кривая TIME + SHAPE (доли окна удара), сила
 START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»), swing, follow,
 Start (первый удар по сетке транспорта), генератор аккордов (Mode TYPE / SCALE, Voice GTR / PIANO,
-Voice Input), Thru (этап 15: ноты насквозь; вход и выход гасят звучащее, держимый аккорд — заново).
+Voice Input), Thru (этап 15: ноты насквозь; вход и выход гасят звучащее, держимый аккорд — заново),
+12 струн (этап 19: копия +12 к струне, решается на старте удара; нет копии выше 127 и совпадающей с нотой аккорда).
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
 допуск — один блок Live (--block, сэмплов) на шестнадцатой со ступенью и на рампе.
@@ -212,10 +213,12 @@ def simulate(quant=None):
             lay = stroke_layout(S.STROKE[typ], m, tempo(t), nxt - t, fol); gate = params[12] * float(s)
         ht = params[26] / 100.0 * S.WINDOW * float(nxt - t)    # ±Hum T в долях: % окна удара
         st['pend'] = []
+        twelve = params[28] >= 0.5          # 12 струн: копия +12, если не выше 127 и такой ноты нет в аккорде
         for key, (off, vel) in zip(play, lay):
             if vel <= 0: continue
             on = float(t) + off
-            st['pend'].append((on, key, vel, on + gate, ht, params[17]))
+            oct = key + 12 if twelve and key + 12 <= 127 and key + 12 not in chord else None
+            st['pend'].append((on, key, vel, on + gate, ht, params[17], oct))
         st['pend'].sort(key=lambda p: p[0])
 
     def start_point(t):         # Start: ближайшая точка сетки от начала такта, опоздание прощается до 1/32
@@ -267,7 +270,9 @@ def simulate(quant=None):
             elif kind == 2:
                 start(st['next'], st['grid'], st['no'])
             else:
-                note_on(*st['pend'].pop(0))
+                on, key, vel, off, ht, hv, oct = st['pend'].pop(0)
+                note_on(on, key, vel, off, ht, hv)
+                if oct is not None: note_on(on, oct, vel, off, ht, hv)   # копия: тот же момент, сила и длина
 
     for t in times + [S.bar(S.LAST_BAR + 3)]:
         advance(t)
