@@ -102,7 +102,7 @@ typedef struct { cellref r; int x, y, w, h; bool off; const char *label; } cellb
 
 /* ---------- элементы под мышью ---------- */
 enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO, E_THRU, E_TWELVE,   /* E_IO: 0 дискета, 1 папка;
-       E_ORDBTN, E_ORD };   /* E_THRU — логотип; E_TWELVE — 6 / 12 струн; этап 20: кнопка порядка; окошко номера: i — шаг,
+       E_ORDBTN, E_ORD };   /* E_THRU — логотип; E_TWELVE — 6 / 12 струн; этап 20: кнопка порядка (значок); окошко номера: i — шаг,
                              * r.id — струна по высоте (r.ck CK_FIELD) */
 typedef struct { int kind, i; cellref r; } elem;
 
@@ -620,8 +620,8 @@ static int head_x0(const lanegeo *lg, int j) { return LX + (int)lround(j * lg->s
 static int head_x1(const lanegeo *lg, int j, int len) { return j + 1 < len ? head_x0(lg, j + 1) : LX + LW; }
 /* Окошко номера (этап 20): 11×11 по центру колонки шага, на струне. */
 static int ord_cx(const lanegeo *lg, int j, int len) { return head_x0(lg, j) + (head_x1(lg, j, len) - head_x0(lg, j)) / 2; }
-#define ORD_BX 6         /* кнопка ORDER: в строку с шапкой ленты, над именами струн */
-#define ORD_BW 40
+#define ORD_BX 6         /* кнопка порядка: в строку с шапкой ленты, над именами струн; значок 1-2-3 лесенкой */
+#define ORD_BW 17
 
 static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel)
 {
@@ -639,11 +639,15 @@ static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt,
         else if (t == STRUM_STEP_X) cross(bx + cw / 2, 29, 2, c);
         else fill(bx + cw / 2 - 1, 29, 2, 2, c);
     }
-    /* кнопка ORDER (этап 20): включена — как Release Stops и слот */
+    /* кнопка порядка струн (этап 20, art-director): значок «1 2 3» лесенкой, цифры 3×5 по 1 px вниз, как струны;
+     * включена — как Release Stops и слот */
+    static const char *const k_ord_icon[7] = { ".#.........", "##..##.....", ".#....#.##.", ".#...#....#", "###.#....#.",
+                                               "....###...#", "........##." };
     bool oh = hov(g, E_ORDBTN, 0);
     fill(ORD_BX, HDY, ORD_BW, HDH, g->order ? C_TEXT : C_CELL);
     if (oh && !g->order) rim(ORD_BX, HDY, ORD_BW, HDH, C_RIM);
-    text("ORDER", ORD_BX + 5, HDY + 1, g->order ? C_BG : oh ? C_TEXT : C_LABEL, 1);
+    uint32_t oc = g->order ? C_BG : oh ? C_TEXT : C_LABEL;
+    for (int r = 0; r < 7; ++r) for (int c = 0; k_ord_icon[r][c]; ++c) if (k_ord_icon[r][c] == '#') fill(ORD_BX + 3 + c, HDY + 1 + r, 1, 1, oc);
     snprintf(buf, sizeof buf, "%d", len);
     text_c(buf, 457, 22, 31, C_TEXT, 1);
     text("-", 458, 41, len <= 1 ? C_DIM : hov(g, E_LEN, -1) ? C_TEXT : C_LABEL, 1);
@@ -1018,8 +1022,8 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
         snprintf(buf, cap, "STEP %d %s. CLICK: SELECT, AGAIN: CHANGE TYPE", e->i + 1, k_dir_name[pt->step[e->i].type]);
         break;
     case E_ORDBTN:
-        snprintf(buf, cap, "%s", g->order ? "ORDER ON: DRAG OR WHEEL A NUMBER. DOUBLE-CLICK: DEFAULT. 0: STRING OFF"
-                                          : "ORDER: SET WHEN EACH STRING SOUNDS IN THE STROKE");
+        snprintf(buf, cap, "%s", g->order ? "STRING ORDER: DRAG OR WHEEL A NUMBER, 0 - OFF. CLICK: DONE"
+                                          : "STRING ORDER: WHEN EACH STRING SOUNDS IN THE STROKE. CLICK: EDIT");
         break;
     case E_LANE: {
         const strum_step *sp = &pt->step[e->i];
