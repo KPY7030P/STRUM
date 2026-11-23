@@ -106,6 +106,17 @@ def gen_voice(voice, root, ivs):
     return out
 
 
+def gen_octave(voice, key, keys):
+    """Октава клавиши (этап 17): 48-59 — как есть, каждая октава — ±12; аккорд целиком в GTR 40-86 / PIANO 0-127,
+    иначе — ближайшая к нужной октава, где помещается."""
+    lo, hi = (S.GTR_RANGE if voice == 0 else (0, 127))
+    want = key // 12 - 4
+    fit = [d for d in range(-11, 12) if min(keys) + 12 * d >= lo and max(keys) + 12 * d <= hi]
+    if not fit: return keys
+    d = min(fit, key=lambda d: abs(d - want))
+    return [k + 12 * d for k in keys]
+
+
 def gen_chord(params, notes):
     """Аккорд удара: notes — [(высота, велосити)] нажатых (6 последних). → [(высота, велосити)] по высоте.
     Mode TYPE / SCALE — от нижней нажатой, её велосити; Mode OFF + VOICED — звуки сыгранного от нижней, велосити
@@ -124,6 +135,7 @@ def gen_chord(params, notes):
     else:
         root, ivs = low % 12, sorted({(k - low) % 12 for k, _ in notes})
     keys = gen_voice(int(params[24]), root, ivs)
+    if mode: keys = gen_octave(int(params[24]), low, keys)
     vel_of_pc = {}
     for k, v in notes: vel_of_pc.setdefault(k % 12, v)
     return sorted((k, lvel if mode else vel_of_pc[k % 12]) for k in keys)
@@ -138,6 +150,7 @@ def self_check():
     for *head, notes in rows:
         mode, typ, key, scale, voice, note = map(int, head)
         p = {20: mode, 21: typ, 22: key, 23: scale, 24: voice, 25: 0}
+        note = 48 + note % 12                     # у макета октава клавиши не важна; опорная октава — 48-59
         if [k for k, _ in gen_chord(p, [(note, 100)])] != sorted(set(map(int, notes.split(',')))): bad.append(head)
     return bad if rows else ['таблица не прочитана']
 

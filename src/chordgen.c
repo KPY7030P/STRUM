@@ -86,3 +86,17 @@ int chordgen_voice(int voice, int root, const int *ivs, int niv, int out[STRUM_C
     }
     return n;
 }
+
+void chordgen_octave(int voice, int key, int *notes, int n)
+{
+    if (n <= 0) return;
+    int lo = voice == STRUM_VOICE_GTR ? STRUM_GTR_LO : 0, hi = voice == STRUM_VOICE_GTR ? STRUM_GTR_HI : 127;
+    int mn = notes[0], mx = notes[0];
+    for (int i = 1; i < n; ++i) { if (notes[i] < mn) mn = notes[i]; if (notes[i] > mx) mx = notes[i]; }
+    int want = clampi(key, 0, 127) / 12 - 4;                        /* 48-59 → 0 */
+    int dmin = (lo - mn + 12 * 20) / 12 - 20 + ((lo - mn + 12 * 20) % 12 != 0);   /* ceil((lo - mn) / 12) */
+    int dmax = (hi - mx + 12 * 20) / 12 - 20;                                      /* floor((hi - mx) / 12) */
+    if (dmin > dmax) return;                                        /* не помещается ни в одну октаву: как есть */
+    int d = clampi(want, dmin, dmax);
+    for (int i = 0; i < n; ++i) notes[i] += 12 * d;
+}
