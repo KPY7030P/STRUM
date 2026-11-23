@@ -658,6 +658,17 @@ static void k_test_now(const clap_plugin_t *pl, double sample)
 }
 static const strum_test_now_ext k_test_now_ext = { k_test_now };
 
+#ifdef STRUM_TEST_HOOKS
+/* Только тестовая сборка STRUM_test.clap: «strum.test-dialog» ставит крючок на место окна выбора файла (gui_test). */
+typedef struct { void (*set)(bool (*fn)(void *ctx, bool save, wchar_t *path, int cap), void *ctx); } strum_test_dialog_ext;
+static void k_test_dialog(bool (*fn)(void *, bool, wchar_t *, int), void *ctx)
+{
+    strum_gui_test_dialog = fn;
+    strum_gui_test_dialog_ctx = ctx;
+}
+static const strum_test_dialog_ext k_test_dialog_ext = { k_test_dialog };
+#endif
+
 /* ---------- порты ---------- */
 
 static uint32_t ap_count(const clap_plugin_t *pl, bool is_input) { (void)pl; return is_input ? 0 : 1; }
@@ -702,6 +713,9 @@ static const void *s_get_extension(const clap_plugin_t *pl, const char *id)
     if (!strcmp(id, CLAP_EXT_GUI))         return &k_gui;
     if (!strcmp(id, "strum.gui-key"))      return &k_gui_key;
     if (!strcmp(id, "strum.test-now"))     return &k_test_now_ext;
+#ifdef STRUM_TEST_HOOKS
+    if (!strcmp(id, "strum.test-dialog"))  return &k_test_dialog_ext;
+#endif
     return NULL;
 }
 static void s_on_main_thread(const clap_plugin_t *pl) { hostlog_flush(((plug *)pl->plugin_data)->log); }

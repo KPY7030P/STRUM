@@ -213,7 +213,8 @@ bool strum_state_load_bank(strum_bank *b, const uint8_t *buf, size_t len)
         at += 8;
         if (blen > len - at) return false;
         if (type == STRUM_STATE_BLOCK_BANK) {
-            if (have || !load_bank(&rb, buf + at, blen)) return false;
+            if (have || blen < 4 || get32(buf + at) == 0) return false;     /* 0 слотов — не банк, а битый файл */
+            if (!load_bank(&rb, buf + at, blen)) return false;
             have = true;
         }
         at += blen;

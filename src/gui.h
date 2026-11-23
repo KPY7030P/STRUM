@@ -47,4 +47,11 @@ bool strum_gui_key(strum_gui *g, int ch, int code);
 /* Кадр 1x, 480×240 XRGB, сверху вниз. */
 void strum_gui_render(strum_gui *g, uint32_t *px);
 
+#ifdef STRUM_TEST_HOOKS
+#include <wchar.h>
+/* Только тестовая сборка: на месте окна выбора файла (gui_test, этап 18). NULL — как обычно. */
+extern bool (*strum_gui_test_dialog)(void *ctx, bool save, wchar_t *path, int cap);
+extern void *strum_gui_test_dialog_ctx;
+#endif
+
 #endif

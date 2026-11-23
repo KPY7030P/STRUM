@@ -110,6 +110,8 @@ struct strum_gui {
     int      s;               /* масштаб 1, 2, 3 */
     double   k_host;          /* масштаб от хоста, 0 — нет */
     bool     dirty, tracking, visible;
+    bool     in_dialog;       /* открыто окно выбора файла (модальный цикл внутри bank_file) */
+    bool     dead;            /* destroy пришёл во время диалога: free после возврата диалога (этап 18) */
     uint32_t px[W * H];
     elem     hover, last_down;
     bool     menu;
@@ -1156,20 +1158,43 @@ static void say(strum_gui *g, const char *t)
     redraw(g);
 }
 
-/* Выбор файла. STRUM_TEST_BANKFILE (только автотест) подставляет путь вместо окна Windows. */
+#ifdef STRUM_TEST_HOOKS
+bool (*strum_gui_test_dialog)(void *ctx, bool save, wchar_t *path, int cap);
+void *strum_gui_test_dialog_ctx;
+#endif
+
+/* Выбор файла. Тестовая сборка (STRUM_TEST_HOOKS, только gui_test): STRUM_TEST_BANKFILE подставляет путь вместо
+ * окна Windows, крючок strum_gui_test_dialog стоит на месте окна (внутри него хост может звать что угодно). */
 static bool pick_file(strum_gui *g, bool save, wchar_t *path, int cap)
 {
+#ifdef STRUM_TEST_HOOKS
+    if (strum_gui_test_dialog) return strum_gui_test_dialog(strum_gui_test_dialog_ctx, save, path, cap);
     DWORD n = GetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", path, (DWORD)cap);
     if (n > 0 && n < (DWORD)cap) return true;
+#endif
     return save ? strum_bankfile_dialog_save(g->wnd, path, cap) : strum_bankfile_dialog_open(g->wnd, path, cap);
 }
 
-/* Дискета (save) и папка. Загрузка — правка банка, как правка удара: чужой или битый файл банк не трогает. */
+/* Дискета (save) и папка. Загрузка — правка банка, как правка удара: чужой или битый файл банк не трогает.
+ * Окно выбора модальное: пока оно открыто, хост может уничтожить окно (gui.destroy) и сам плагин. Тогда
+ * strum_gui_destroy только помечает g->dead, а free делаем здесь, ничего больше не трогая: ни g->m (банк плагина
+ * может быть уже освобождён), ни окно. После вызова bank_file в on_down и wndproc кода нет — так и держать. */
 static void bank_file(strum_gui *g, bool save)
 {
     static strum_bank nb;
+    static bool pinned;
     wchar_t path[MAX_PATH];
-    if (!pick_file(g, save, path, MAX_PATH)) return;           /* отмена */
+    if (g->in_dialog) return;                                   /* клавиши и таймер хоста идут и во время диалога */
+    if (!pinned) {                                              /* хост может выгрузить DLL из вложенного цикла: */
+        HMODULE m;                                              /* модуль остаётся в процессе до выхода */
+        pinned = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                                    (LPCWSTR)(void *)&pinned, &m) != 0;
+    }
+    g->in_dialog = true;
+    bool picked = pick_file(g, save, path, MAX_PATH);
+    g->in_dialog = false;
+    if (g->dead) { free(g); return; }                           /* окна и плагина уже может не быть */
+    if (!picked) return;                                        /* отмена */
     if (save) { say(g, strum_bankfile_save(path, g->m.bank) ? "BANK SAVED" : "SAVE FAILED"); return; }
     if (!strum_bankfile_load(path, &nb)) { say(g, "NOT A STRUM BANK FILE"); return; }
     *g->m.bank = nb;
@@ -1484,6 +1509,7 @@ void strum_gui_destroy(strum_gui *g)
     if (!g) return;
     if (g->wnd) DestroyWindow(g->wnd);
     if (--g_class_users == 0) UnregisterClassA(k_class, self_module());
+    if (g->in_dialog) { g->dead = true; return; }               /* free — в bank_file, когда диалог вернётся */
     free(g);
 }
 

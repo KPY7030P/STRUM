@@ -1,6 +1,7 @@
 /* gui_test: окно STRUM без хоста (docs/design/gui-tech.md, 8.1).
- *   gui_test.exe <STRUM.clap> [папка для кадров]
- * Грузит настоящий STRUM.clap, открывает окно в своём невидимом окне-родителе, жмёт мышью сообщениями Windows,
+ *   gui_test.exe [STRUM_test.clap] [папка для кадров] [рабочий STRUM.clap]
+ * Грузит тестовую сборку STRUM_test.clap (рабочая + крючки STRUM_TEST_HOOKS, этап 18); п. 17 и 20 берут рабочие
+ * STRUM.vst3 / STRUM.clap (по умолчанию из build/out). Грузит плагин, открывает окно в своём невидимом окне-родителе, жмёт мышью сообщениями Windows,
  * кадр берёт через WM_PRINTCLIENT и пишет BMP. Банк и вид читает из state.save (тот же формат, src/state.c).
  * Выход 0 — всё прошло. */
 #include <clap/clap.h>
@@ -1337,10 +1338,136 @@ static void t_vst3_keys(const char *clap_path)
     ((uint32_t(__stdcall *)(void *))VT(fac, 2))(fac);
 }
 
+/* Этап 18: хост уничтожает окно (и плагин), пока открыто модальное окно выбора файла. Крючок «strum.test-dialog»
+ * стоит на месте окна Windows и делает то, что мог бы хост во вложенном цикле. После возврата STRUM ничего не трогает:
+ * файл не пишется, банк не грузится, mark_dirty нет. Повторный щелчок по дискете во время диалога не входит. */
+typedef struct { void (*set)(bool (*fn)(void *, bool, wchar_t *, int), void *ctx); } dialog_ext;
+enum { DLG_GUI, DLG_PLUGIN, DLG_REENTER };
+typedef struct { int mode, calls; inst *x; const wchar_t *path; } dlg_ctx;
+static bool dlg_hook(void *ctx, bool save, wchar_t *path, int cap)
+{
+    (void)save;
+    dlg_ctx *c = ctx;
+    c->calls++;
+    if (c->mode == DLG_REENTER) click(c->x, 314 + 8, 12, 0);        /* дискета ещё раз, диалог открыт */
+    if (c->mode == DLG_GUI || c->mode == DLG_PLUGIN) {
+        c->x->gui->destroy(c->x->p);                                  /* хост закрыл окно устройства */
+        pump();
+    }
+    if (c->mode == DLG_PLUGIN) c->x->p->destroy(c->x->p);            /* устройство удалено */
+    _snwprintf(path, (size_t)cap, L"%ls", c->path);                  /* «пользователь выбрал файл» */
+    return true;
+}
+static bool exists(const wchar_t *path) { FILE *f = _wfopen(path, L"rb"); if (f) fclose(f); return f != NULL; }
+static void put_bank(const wchar_t *path, const uint8_t *b, size_t n) { FILE *f = _wfopen(path, L"wb"); fwrite(b, 1, n, f); fclose(f); }
+static void reopen(inst *x)
+{
+    if (x->parent && IsWindow(x->parent)) DestroyWindow(x->parent);
+    pump();
+    CHECK(open_window(x, 1), "окно открылось снова");
+}
+static void t_dialog_destroy(void)
+{
+    printf("19. окно уничтожено во время диалога файла\n");
+    const wchar_t *path = L"gui_test_dlg.tmp";
+    static strum_bank bk, keep;
+    bk = strum_factory_bank; bk.slot[0].len = 5;                      /* файл есть и не равен банку плагина */
+    static uint8_t b[STRUM_STATE_BANK_FILE_BYTES];
+    size_t n = strum_state_save_bank(&bk, b, sizeof b);
+    inst x = open_inst(true);
+    const dialog_ext *de = x.p->get_extension(x.p, "strum.test-dialog");
+    CHECK(de != NULL, "тестовая сборка: есть strum.test-dialog");
+    if (!de) { close_inst(&x); return; }
+    dlg_ctx c = { DLG_REENTER, 0, &x, path };
+    de->set(dlg_hook, &c);
+    /* повторный вход: второй щелчок по дискете в диалог не входит, сохранение идёт как обычно */
+    open_window(&x, 1);
+    _wremove(path);
+    click(&x, 314 + 8, 12, 0);
+    CHECK(c.calls == 1, "щелчок во время диалога не открывает второй: %d", c.calls);
+    CHECK(exists(path), "после диалога сохранено как обычно");
+    /* окно закрыто во время «открыть»: банк не тронут, mark_dirty нет */
+    put_bank(path, b, n);
+    CHECK(read_state(&x), "state");
+    keep = g_bank;
+    int d0 = g_dirty;
+    c.mode = DLG_GUI; c.calls = 0;
+    HWND w = x.wnd;
+    click(&x, 332 + 8, 12, 0);
+    CHECK(c.calls == 1 && !IsWindow(w), "окно уничтожено во время диалога");
+    CHECK(read_state(&x) && !memcmp(&g_bank, &keep, sizeof keep) && g_dirty == d0,
+          "окно закрыто во время «открыть»: банк не загружен, mark_dirty %d", g_dirty - d0);
+    /* окно закрыто во время «сохранить»: файл не записан */
+    reopen(&x);
+    c.mode = DLG_GUI; c.calls = 0;
+    _wremove(path);
+    click(&x, 314 + 8, 12, 0);
+    CHECK(c.calls == 1 && !exists(path), "окно закрыто во время «сохранить»: файл не записан");
+    /* плагин удалён во время «сохранить» и «открыть»: STRUM не трогает ни окно, ни банк */
+    reopen(&x);
+    c.mode = DLG_PLUGIN; c.calls = 0;
+    d0 = g_dirty;
+    click(&x, 314 + 8, 12, 0);
+    CHECK(c.calls == 1 && !exists(path) && g_dirty == d0, "плагин удалён во время «сохранить»: файла нет, mark_dirty %d", g_dirty - d0);
+    if (IsWindow(x.parent)) DestroyWindow(x.parent);
+    put_bank(path, b, n);
+    x = open_inst(true);
+    open_window(&x, 1);
+    c.mode = DLG_PLUGIN; c.calls = 0;
+    d0 = g_dirty;
+    click(&x, 332 + 8, 12, 0);
+    CHECK(c.calls == 1 && g_dirty == d0, "плагин удалён во время «открыть»: не упали, mark_dirty %d", g_dirty - d0);
+    if (IsWindow(x.parent)) DestroyWindow(x.parent);
+    de->set(NULL, NULL);
+    /* после всего: новый плагин, окно, дискета через STRUM_TEST_BANKFILE */
+    x = open_inst(true);
+    CHECK(open_window(&x, 1), "новый плагин после удаления — окно есть");
+    SetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", path);
+    _wremove(path);
+    click(&x, 314 + 8, 12, 0);
+    CHECK(exists(path), "дискета снова пишет файл");
+    SetEnvironmentVariableW(L"STRUM_TEST_BANKFILE", NULL);
+    close_inst(&x);
+    _wremove(path);
+}
+
+/* Этап 18: переменная STRUM_TEST_BANKFILE и крючок диалога — только в тестовой сборке. */
+static bool file_has(const char *path, const char *ascii, bool wide)
+{
+    FILE *f = fopen(path, "rb"); if (!f) return false;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    char *d = malloc((size_t)n); bool got = d && fread(d, 1, (size_t)n, f) == (size_t)n; fclose(f);
+    char pat[64]; size_t m = 0;
+    for (const char *q = ascii; *q; ++q) { pat[m++] = *q; if (wide) pat[m++] = 0; }
+    bool hit = false;
+    for (long i = 0; got && !hit && i + (long)m <= n; ++i) hit = !memcmp(d + i, pat, m);
+    free(d);
+    return hit;
+}
+static void t_release_clean(const char *test_path, const char *rel_clap)
+{
+    printf("20. рабочая сборка без тестовых крючков\n");
+    char rel_vst3[MAX_PATH];
+    snprintf(rel_vst3, sizeof rel_vst3, "%s", rel_clap);
+    char *dot = strrchr(rel_vst3, '.'); if (dot) strcpy(dot, ".vst3");
+    CHECK(file_has(test_path, "STRUM_TEST_BANKFILE", true), "тестовая сборка читает STRUM_TEST_BANKFILE");
+    CHECK(file_has(test_path, "strum.test-dialog", false), "тестовая сборка: strum.test-dialog");
+    const char *rel[2] = { rel_clap, rel_vst3 };
+    for (int i = 0; i < 2; ++i) {
+        FILE *f = fopen(rel[i], "rb");
+        CHECK(f != NULL, "нет %s", rel[i]);
+        if (!f) continue;
+        fclose(f);
+        CHECK(!file_has(rel[i], "STRUM_TEST_BANKFILE", true), "%s: без STRUM_TEST_BANKFILE", rel[i]);
+        CHECK(!file_has(rel[i], "strum.test-dialog", false), "%s: без strum.test-dialog", rel[i]);
+    }
+}
+
 int main(int argc, char **argv)
 {
-    const char *path = argc > 1 ? argv[1] : "build\\out\\STRUM.clap";
+    const char *path = argc > 1 ? argv[1] : "build\\tests\\STRUM_test.clap";
     g_dir = argc > 2 ? argv[2] : NULL;
+    const char *rel = argc > 3 ? argv[3] : "build\\out\\STRUM.clap";
     HMODULE m = LoadLibraryA(path);
     if (!m) { printf("нет %s\n", path); return 2; }
     const clap_plugin_entry_t *e = (const void *)GetProcAddress(m, "clap_entry");
@@ -1369,7 +1496,9 @@ int main(int argc, char **argv)
     t_threads();
     t_inactive();
     t_live();
-    t_vst3_keys(path);
+    t_vst3_keys(rel);
+    t_dialog_destroy();
+    t_release_clean(path, rel);
 
     e->deinit();
     printf("\ngui_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");

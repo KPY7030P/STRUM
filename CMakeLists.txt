@@ -38,7 +38,16 @@ target_link_options(strum_vst3 PRIVATE ${STRUM_STATIC_LINK})
 set_target_properties(strum_vst3 PROPERTIES PREFIX "")
 
 # ---------- тесты (Windows exe, запускаются на машине разработчика) ----------
+# Тестовая сборка плагина для gui_test (этап 18): крючки STRUM_TEST_HOOKS (подмена окна выбора файла). Рабочие
+# STRUM.clap / STRUM.vst3 их не содержат.
+add_library(strum_clap_test MODULE ${STRUM_SRC})
+target_link_libraries(strum_clap_test PRIVATE clap user32 gdi32 comdlg32)
+target_compile_definitions(strum_clap_test PRIVATE STRUM_VERSION="${PROJECT_VERSION}" STRUM_TEST_HOOKS=1)
+target_link_options(strum_clap_test PRIVATE ${STRUM_STATIC_LINK})
+set_target_properties(strum_clap_test PROPERTIES OUTPUT_NAME "STRUM_test" PREFIX "" SUFFIX ".clap")
+
 add_executable(core_test tools/test/core_test.c ${STRUM_CORE_SRC})
+target_compile_definitions(core_test PRIVATE STRUM_TEST_HOOKS=1)
 target_link_options(core_test PRIVATE ${STRUM_STATIC_LINK})
 
 add_executable(clap_host tools/test/clap_host.c)
@@ -48,6 +57,6 @@ target_link_options(clap_host PRIVATE ${STRUM_STATIC_LINK})
 add_executable(gui_test tools/test/gui_test.c ${STRUM_CORE_SRC})
 target_link_libraries(gui_test PRIVATE clap user32 gdi32 comdlg32)
 target_link_options(gui_test PRIVATE ${STRUM_STATIC_LINK})
-foreach(t strum_clap core_test clap_host gui_test)
+foreach(t strum_clap strum_clap_test core_test clap_host gui_test)
   target_compile_options(${t} PRIVATE -Wall -Wextra)
 endforeach()
