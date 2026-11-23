@@ -63,6 +63,7 @@ static void emit(void *ctx, double beat, bool on, int ch, int key, float vel)
     strum_out *o = &s->out[s->out_n++];
     o->time = (uint32_t)x; o->beat = beat; o->on = on;
     o->ch = (int16_t)ch; o->key = (int16_t)key; o->vel = vel; o->thru = on && s->emit_thru;
+    o->copy = on && s->emit_copy;
 }
 
 /* ---------- удар ---------- */
@@ -87,6 +88,16 @@ double strum_swing_shift(double swing, uint64_t no, double step)
 static double swing_shift(const strum *s, uint64_t no, double step)
 {
     return strum_swing_shift(param(s, STRUM_I_SWING), no, step);
+}
+
+/* 12 струн (этап 19): копия струны key на октаву выше; −1, если выше 127 или такая высота уже есть в аккорде. */
+static int octave_copy(const strum_held held[], int n, int key)
+{
+    int up = key + 12;
+    if (up > 127) return -1;
+    for (int i = 0; i < n; ++i)
+        if (held[i].key == up) return -1;
+    return up;
 }
 
 /* Шаг no рисунка стартует в beat; grid — его точка сетки (у первого шага g0; у остальных beat = grid + swing).
@@ -136,6 +147,7 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
                               &feel, held_vel, str, off, vel, &gate);
     s->npend = 0;                                       /* несыгранное прошлого удара отменяется */
     s->pend_id = s->hit_id;
+    bool twelve = param(s, STRUM_I_TWELVE) >= 0.5;      /* 12 струн читаются на старте удара, как параметры */
     for (int k = 0; k < m; ++k) {
         if (vel[k] <= 0) continue;                      /* велосити 0 — струна не играет */
         /* план — по времени: humanize может переставить струны; при равном моменте — порядок игры */
@@ -144,6 +156,7 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
         strum_pending *p = &s->pend[i];
         const strum_held *hd = &held[str[k]];
         p->beat = beat + off[k]; p->ch = hd->ch; p->key = hd->key; p->vel = vel[k] / 127.0f; p->gate = gate;
+        p->oct = twelve ? octave_copy(held, n, hd->key) : -1;
     }
     if (h) {                                            /* струны в порядке игры — как пойдут note-on */
         for (int i = 0; i < s->npend; ++i) {
@@ -208,6 +221,11 @@ static void advance(strum *s, uint32_t x)
             strum_pending p = s->pend[0];
             memmove(&s->pend[0], &s->pend[1], (size_t)(--s->npend) * sizeof p);
             voices_note_on(&s->voices, p.beat, p.ch, p.key, p.vel, p.beat + p.gate, emit, s);
+            if (p.oct >= 0) {                           /* копия: тот же сэмпл, сила, канал и длина */
+                s->emit_copy = true;
+                voices_note_on(&s->voices, p.beat, p.ch, p.oct, p.vel, p.beat + p.gate, emit, s);
+                s->emit_copy = false;
+            }
         }
     }
 }

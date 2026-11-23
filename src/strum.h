@@ -33,9 +33,11 @@ typedef struct {
     int16_t  ch, key;
     float    vel;          /* 0..1 */
     bool     thru;         /* note-on сквозной ноты (Thru, этап 15): удара нет; читает core_test */
+    bool     copy;         /* note-on копии +12 (12 струн, этап 19): на ленте её нет; читает core_test */
 } strum_out;
 
-typedef struct { double beat; int16_t ch, key; float vel; double gate; } strum_pending;
+/* oct — высота копии на октаву выше (12 струн, этап 19) или −1; решается на старте удара */
+typedef struct { double beat; int16_t ch, key, oct; float vel; double gate; } strum_pending;
 
 /* Запись удара для окна (этап 11, gui-tech §4.2): ядро пишет её в момент планирования шага, отмену — когда
  * несыгранные струны отменяются. Время — сэмплы счётчика ядра (strum.samples), сэмпл note-on как у выхода. */
@@ -90,6 +92,7 @@ typedef struct {
     double        blk_sample;       /* начало текущего блока по счётчику */
     uint32_t      evt_x;            /* сэмпл блока, события которого сейчас разбираются */
     bool          emit_thru;        /* emit: идут note-on сквозных нот */
+    bool          emit_copy;        /* emit: идёт note-on копии +12 */
     bool          emit_now;         /* emit: событие входа (Thru) — ровно в сэмпл evt_x, без округления долей */
 
     /* выход текущего блока */

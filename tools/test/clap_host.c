@@ -63,10 +63,10 @@ static void push_midi(uint32_t t, uint8_t st, uint8_t d1, uint8_t d2)
 
 /* ---------- выход ---------- */
 typedef struct { long long t; int on, key; double vel; int ch; } rec;
-static rec g_rec[16384]; static int g_nrec;
+static rec g_rec[65536]; static int g_nrec;
 typedef struct { long long t; uint8_t d[3]; int seq; } mrec;   /* MIDI насквозь; seq — номер среди всех событий выхода */
 static mrec g_mrec[1024]; static int g_nmrec, g_seq;
-static int g_rec_seq[16384];
+static int g_rec_seq[65536];
 static long long block_start; static int last_time;
 static bool out_push(const clap_output_events_t *l, const clap_event_header_t *e)
 {
@@ -79,12 +79,12 @@ static bool out_push(const clap_output_events_t *l, const clap_event_header_t *e
         g_seq++;
         return true;
     }
-    if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) g_rec_seq[g_nrec < 16384 ? g_nrec : 0] = g_seq++;
+    if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) g_rec_seq[g_nrec < 65536 ? g_nrec : 0] = g_seq++;
     if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) {
         const clap_event_note_t *n = (const void *)e;
         CHECK((int)e->time >= last_time, "выход не по времени: %u после %d", e->time, last_time);
         last_time = (int)e->time;
-        if (g_nrec < 16384) g_rec[g_nrec++] = (rec){ block_start + e->time, e->type == CLAP_EVENT_NOTE_ON, n->key, n->velocity, n->channel };
+        if (g_nrec < 65536) g_rec[g_nrec++] = (rec){ block_start + e->time, e->type == CLAP_EVENT_NOTE_ON, n->key, n->velocity, n->channel };
         if (g_verbose) printf("    %-3s key=%3d vel=%.3f t=%lld\n", e->type == CLAP_EVENT_NOTE_ON ? "ON" : "OFF",
                               n->key, n->velocity, block_start + e->time);
     }
@@ -219,8 +219,8 @@ int main(int argc, char **argv)
     CHECK(pa && st && np, "нет params/state/note-ports");
     /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot; этап 5: 15-18 — Swing, Hum T, Hum V, Follow;
      * этап 6: 19 — Start; этап 7: 20-25 — генератор аккордов */
-    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27 };   /* 26 — Hum T, этап 14; 27 — Thru, этап 15 */
-    enum { NP = 18 };
+    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28 };   /* 26 — Hum T, этап 14; 27 — Thru, этап 15; 28 — 12 Strings, этап 19 */
+    enum { NP = 19 };
     CHECK(pa->count(p) == NP, "параметров %u, ждали %d", pa->count(p), NP);
     for (uint32_t i = 0; i < pa->count(p) && i < NP; ++i) {
         clap_param_info_t inf; pa->get_info(p, i, &inf);
@@ -262,6 +262,9 @@ int main(int argc, char **argv)
       CHECK(inf.id == 27 && inf.min_value == 0 && inf.max_value == 1 && inf.default_value == 0 && (inf.flags & CLAP_PARAM_IS_STEPPED)
             && !(inf.flags & CLAP_PARAM_IS_BYPASS) && !strcmp(inf.name, "Thru"), "Thru: id %u, флаги %x", inf.id, inf.flags);
       pa->value_to_text(p, 27, 1, txt, sizeof txt); CHECK(!strcmp(txt, "On"), "текст Thru 1: %s", txt); }
+    { clap_param_info_t inf; pa->get_info(p, 18, &inf);   /* этап 19: 12 Strings — вкл/выкл, автоматизируется */
+      CHECK(inf.id == 28 && inf.min_value == 0 && inf.max_value == 1 && inf.default_value == 0 && (inf.flags & CLAP_PARAM_IS_STEPPED)
+            && (inf.flags & CLAP_PARAM_IS_AUTOMATABLE) && !strcmp(inf.name, "12 Strings"), "12 Strings: id %u, флаги %x", inf.id, inf.flags); }
 
     /* этап 15: Thru автоматизацией посреди аккорда (1/4, 120 BPM, Gate 4): вход на 1.1 доли — 5 нот как есть в этот
      * сэмпл, бой молчит; выход на 2.5 — сквозные гаснут, бой с 2.5 */
@@ -319,7 +322,7 @@ int main(int argc, char **argv)
             if (hum) { e6[n6++] = (sev){ 0, 2, 26, 20 }; e6[n6++] = (sev){ 0, 2, 17, 30 }; e6[n6++] = (sev){ 0, 2, 12, 0.5 }; }
             for (int i = 0; i < 6; ++i) e6[n6++] = (sev){ 0, 0, C6[i], V[i] };
             for (int i = 0; i < 6; ++i) e6[n6++] = (sev){ 2, 1, C6[i], 0 };
-            static rec r6[16384]; int nr6 = 0;
+            static rec r6[65536]; int nr6 = 0;
             static const uint32_t sz[] = { 1, 64, 256, 4096 };
             for (int v = 0; v < 4; ++v) {
                 const clap_plugin_t *q = make();
@@ -366,7 +369,7 @@ int main(int argc, char **argv)
         es[ns++] = (sev){ 4.5, 2, 19, 4 };
         ns = chord(es, ns, 5.0, 8.7, 0.8);
         static const long long want[] = { 24000, 36000, 48000, 73500, 84000, 192000, 204000 };
-        static rec rs[16384]; int nrs = 0;
+        static rec rs[65536]; int nrs = 0;
         static const uint32_t sz[] = { 1, 64, 256, 4096 };
         for (int v = 0; v < 4; ++v) {
             const clap_plugin_t *q = make();
@@ -397,7 +400,7 @@ int main(int argc, char **argv)
         e6[n6++] = (sev){ 0, 2, 14, 2 };
         for (int i = 0; i < 6; ++i) e6[n6++] = (sev){ 0, 0, C6[i], 0.8 };
         for (int i = 0; i < 6; ++i) e6[n6++] = (sev){ 4, 1, C6[i], 0 };
-        static rec r6[16384]; int nr6 = 0;
+        static rec r6[65536]; int nr6 = 0;
         static const uint32_t sz[] = { 1, 64, 256, 4096 };
         for (int v = 0; v < 4; ++v) {
             const clap_plugin_t *q = make();
@@ -433,7 +436,7 @@ int main(int argc, char **argv)
     sev ev[64]; int n = 0;
     ev[n++] = (sev){ 0, 2, 1, 1 };                       /* Division = 1/2 событием параметра */
     n = chord(ev, n, 0, 4, 0.8);
-    static rec ref[16384]; int nref = 0;
+    static rec ref[65536]; int nref = 0;
     static const uint32_t sizes[] = { 1, 64, 256, 4096 };
     for (int v = 0; v < 4; ++v) {
         const clap_plugin_t *q = make();
