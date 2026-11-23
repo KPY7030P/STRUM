@@ -450,10 +450,11 @@ Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Л
 Этап 7, такты 105-116: генератор аккордов, одна клавиша — аккорд, 1/4, темп 70
   такты 105-108  Mode TYPE, Voice GTR, по клавише на такт: C -> C MAJ, A -> A MIN, G -> G 7, D -> D SUS4
                  (аккорд разложен как гитарная аппликатура, бас — тоника)
-  такты 109-110  Mode SCALE, Key C, Scale MAJ, GTR: клавиши C D E F G A B C по доле —
-                 C, Dm, Em, F, G, Am, Bdim, C
+  такты 109-110  Mode SCALE, Key C, Scale MAJ, GTR: клавиши C2 D2 E2 F2 G2 A2 B2 C3 по доле —
+                 C, Dm, Em, F, G, Am, Bdim, C (последний — на октаву выше, этап 17)
   такты 111-112  то же, Voice PIANO: те же аккорды плотно, в одной октаве с удвоенной тоникой
-  такты 113-114  Mode SCALE, Key A, Scale MIN, GTR: клавиши A B C D E F G A по доле — Am, Bdim, C, Dm, Em, F, G, Am
+  такты 113-114  Mode SCALE, Key A, Scale MIN, GTR: клавиши A1 B1 C2 D2 E2 F2 G2 A2 по доле — Am, Bdim, C, Dm, Em, F, G, Am
+                 (A1 и B1 на гитаре ниже не уходят — звучат как A2 и B2)
   такт 115       Mode OFF, Voice Input VOICED, GTR: сыгранный C (C3 E3 G3) звучит гитарным C, как в такте 105
   такт 116       то же, Voice PIANO: сыгранный Am (A2 C3 E3) звучит плотно от A
 Этап 8, такты 117-124: окно STRUM. Аккорд из 6 нот, темп 70; ленты меняют Slot, Division и Swing на тактовой черте.
@@ -489,15 +490,24 @@ Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Л
   такты 160-161  Thru вкл вместе с нажатием C на 160.1 — C звучит как нажат; смена на G на 160.3 — тоже как нажат;
                  Thru выкл на 161.1 вместе со сменой на Fm — G гаснет, Fm бьётся.
   Чек-лист — docs/owner-check-15.md.
+Этап 17, такты 162-175: высота аккорда идёт за октавой клавиши. Mode TYPE MAJ, одна клавиша C, 1/4, темп 70.
+Опорная октава — C2…B2 (как на этапе 7); каждая октава клавиши выше или ниже сдвигает аккорд на октаву.
+  такты 162-166  GTR, клавиша C0 C1 C2 C3 C5 по такту: C0, C1, C2 — один и тот же аккорд (ниже E1 гитара не берёт),
+                 C3 и C5 — на октаву выше (выше D5 не берёт)
+  такты 167-171  PIANO, те же клавиши: каждый такт на октаву своей клавиши — C0 C1 C2 C3, затем сразу C5
+  такты 172-173  GTR, легато C2 -> C5 на 172.3 -> C0 на 173.1: удар после смены — уже новой высоты
+  такты 174-175  PIANO, то же легато. Висящих нот нет.
+  Чек-лист — docs/owner-check-17.md.
 Объективная проверка (главная): Claude делает её сам через ableton-probe (docs/LIVE_AUTOMATION.md). Руками:
-луп выключить, встать на такт 1, запись (F9), доиграть до такта 163, Stop, сохранить (Ctrl+S) и сказать
+луп выключить, встать на такт 1, запись (F9), доиграть до такта 177, Stop, сохранить (Ctrl+S) и сказать
 Claude — он сверит записанные ноты со своей копией формул (python tools/check_live_recording.py).
 Проверка лупа этапа 2: луп включить обратно, запись с такта 1, дать лупу 45-48 прокрутиться 2 раза, Stop.
 Чек-листы: docs/owner-check-1.md (такты 1-24), docs/owner-check-2.md (25-48), docs/owner-check-3.md (49-60),
 docs/owner-check-4.md (61-76),
 docs/owner-check-5.md (77-92), docs/owner-check-6.md (93-104), docs/owner-check-7.md (105-116),
 docs/owner-check-8.md (117-124, окно), docs/owner-check-11.md (125-132, удар виден), docs/owner-check-12.md (133-136, CC и колесо),
-docs/owner-check-14.md (137-153, удар от темпа и шага), docs/owner-check-15.md (154-161, Thru).
+docs/owner-check-14.md (137-153, удар от темпа и шага), docs/owner-check-15.md (154-161, Thru),
+docs/owner-check-17.md (162-175, октава клавиши).
 '''
 with open(os.path.join(OUT_DIR, 'КАК ПОЛЬЗОВАТЬСЯ.txt'), 'w', encoding='utf-8', newline=chr(10)) as f:
     f.write(GUIDE_RU)

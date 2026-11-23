@@ -63,10 +63,11 @@ static void push_midi(uint32_t t, uint8_t st, uint8_t d1, uint8_t d2)
 
 /* ---------- выход ---------- */
 typedef struct { long long t; int on, key; double vel; int ch; } rec;
-static rec g_rec[16384]; static int g_nrec;
+#define MAXREC 65536    /* сквозной сценарий тестового проекта Live (этап 17: ~17 тыс. событий) */
+static rec g_rec[MAXREC]; static int g_nrec;
 typedef struct { long long t; uint8_t d[3]; int seq; } mrec;   /* MIDI насквозь; seq — номер среди всех событий выхода */
 static mrec g_mrec[1024]; static int g_nmrec, g_seq;
-static int g_rec_seq[16384];
+static int g_rec_seq[MAXREC];
 static long long block_start; static int last_time;
 static bool out_push(const clap_output_events_t *l, const clap_event_header_t *e)
 {
@@ -79,12 +80,14 @@ static bool out_push(const clap_output_events_t *l, const clap_event_header_t *e
         g_seq++;
         return true;
     }
-    if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) g_rec_seq[g_nrec < 16384 ? g_nrec : 0] = g_seq++;
+    if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) g_rec_seq[g_nrec < MAXREC ? g_nrec : 0] = g_seq++;
     if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF) {
         const clap_event_note_t *n = (const void *)e;
         CHECK((int)e->time >= last_time, "выход не по времени: %u после %d", e->time, last_time);
         last_time = (int)e->time;
-        if (g_nrec < 16384) g_rec[g_nrec++] = (rec){ block_start + e->time, e->type == CLAP_EVENT_NOTE_ON, n->key, n->velocity, n->channel };
+        static bool full;
+        if (g_nrec == MAXREC && !full) { full = true; CHECK(false, "выход не влез в запись (%d событий)", MAXREC); }
+        if (g_nrec < MAXREC) g_rec[g_nrec++] = (rec){ block_start + e->time, e->type == CLAP_EVENT_NOTE_ON, n->key, n->velocity, n->channel };
         if (g_verbose) printf("    %-3s key=%3d vel=%.3f t=%lld\n", e->type == CLAP_EVENT_NOTE_ON ? "ON" : "OFF",
                               n->key, n->velocity, block_start + e->time);
     }
