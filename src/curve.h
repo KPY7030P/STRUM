@@ -41,6 +41,10 @@ double strum_rand(uint32_t *seed);
 #define STRUM_WINDOW 0.95
 void strum_layout(const strum_stroke *st, int n, double window,
                   const strum_feel *feel, const float in_vel[], double off[], float vel[]);
+/* То же с x струн из массива (этап 20, номера порядка: x = (номер − наименьший)/(наибольший − наименьший)). strum_layout — это она
+ * с x = k/(N−1). */
+void strum_layout_x(const strum_stroke *st, int n, const double x[], double window,
+                    const strum_feel *feel, const float in_vel[], double off[], float vel[]);
 
 /* Глушение (макет v4): струны через 1.5 мс, все с силой start, длина 35 мс вместо Gate; не дальше окна W. Follow и
  * разброс — как у удара. */
@@ -48,5 +52,8 @@ void strum_layout(const strum_stroke *st, int n, double window,
 #define STRUM_MUTE_LEN_MS    35.0
 void strum_mute_layout(double start, int n, double beats_per_ms, double window,
                        const strum_feel *feel, const float in_vel[], double off[], float vel[]);
+/* То же с местом струны из массива (этап 20): pos[k] · 1.5 мс; strum_mute_layout — pos[k] = k. */
+void strum_mute_layout_x(double start, int n, const double pos[], double beats_per_ms, double window,
+                         const strum_feel *feel, const float in_vel[], double off[], float vel[]);
 
 #endif

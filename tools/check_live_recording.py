@@ -63,19 +63,20 @@ def vel_of(raw, fol):
     return max(0, min(127, math.floor(raw * fol + 0.5)))
 
 
-def mute_layout(st, n, tempo, lim, fol):
-    """Глушение из n струн: через 1.5 мс, одна сила START; не дальше окна 0.95 · lim. fol[k] — множитель Follow."""
-    return [(min(k * S.MUTE_SPREAD_MS / 1000.0 * float(tempo) / 60.0, S.WINDOW * float(lim)), vel_of(st[2], fol[k]))
-            for k in range(n)]
+def mute_layout(st, n, tempo, lim, fol, pos=None):
+    """Глушение из n струн: через 1.5 мс, одна сила START; не дальше окна 0.95 · lim. fol[k] — множитель Follow.
+    pos — место струны в шагах по 1.5 мс (этап 20, номера порядка), иначе k."""
+    return [(min((pos[k] if pos else k) * S.MUTE_SPREAD_MS / 1000.0 * float(tempo) / 60.0, S.WINDOW * float(lim)),
+             vel_of(st[2], fol[k])) for k in range(n)]
 
 
-def stroke_layout(st, n, tempo, lim, fol):
+def stroke_layout(st, n, tempo, lim, fol, xs=None):
     """Удар из n струн: [(смещение в долях, сила)]. TIME/100 · W · x^(2^(SHAPE/100)), x = k/(N−1), окно W = 0.95 · lim
-    (этап 14: от темпа не зависит, tempo не нужен). Сила (START + (END − START) · x) · fol[k]."""
+    (этап 14: от темпа не зависит, tempo не нужен). Сила (START + (END − START) · x) · fol[k]. xs — свои x (этап 20)."""
     time_pct, shape, vs, ve = st
     out = []
     for k in range(n):
-        x = k / (n - 1) if n > 1 else 0.0
+        x = xs[k] if xs else k / (n - 1) if n > 1 else 0.0
         w = S.WINDOW * float(lim)
         off = min(time_pct / 100.0 * w * x ** (2 ** (shape / 100.0)), w)
         out.append((off, vel_of(vs + (ve - vs) * x, fol[k])))
@@ -189,8 +190,8 @@ def simulate(quant=None):
         in_vel = dict(gen)
         if not chord:
             st['running'] = False; return
-        pat, strs = S.FACTORY[int(params[14])]
-        typ = pat[no % len(pat)]; sel = strs[no % len(pat)] if strs else 'A'
+        steps = S.slot_steps(int(params[14]))
+        typ, sel, stk, od = steps[no % len(steps)]
         s = step(); n = len(chord)
         nxt = grid + s; adv = 1
         while nxt <= t: nxt += s; adv += 1
@@ -200,17 +201,27 @@ def simulate(quant=None):
         st['next'] = nxt + (F(params[15]) / 100 * s / 3 if (no + adv) % 2 else 0)
         nxt = st['next']                            # предел разноса — от настоящего старта следующего удара
         if typ == '-': return                       # пауза: удара нет, сетка идёт
-        lo, hi = 0, n
-        if sel == 'L' and n > 3: hi = 3
-        if sel == 'H' and n > 3: lo = n - 3
-        part = chord[lo:hi]; m = len(part)
-        play = part[::-1] if typ == 'U' else part
+        xs = None
+        if od is None:
+            lo, hi = 0, n
+            if sel == 'L' and n > 3: hi = 3
+            if sel == 'H' and n > 3: lo = n - 3
+            part = chord[lo:hi]
+            play = part[::-1] if typ == 'U' else part
+        else:                   # этап 20: номера порядка — играют струны с номером > 0, по номеру; равные — вместе
+            way = range(n - 1, -1, -1) if typ == 'U' else range(n)
+            idx = [i for r in range(1, 7) for i in way if int(od[i]) == r]
+            play = [chord[i] for i in idx]
+            rs = [int(od[i]) for i in idx]
+            mn, mx = (rs[0], rs[-1]) if rs else (1, 1)
+            xs = [r - mn for r in rs] if typ == 'X' else [(r - mn) / (mx - mn) if mx > mn else 0.0 for r in rs]
+        m = len(play)
         f = params[18] / 100.0
         fol = [1 - f + f * in_vel[k] / 127.0 for k in play]
         if typ == 'X':
-            lay = mute_layout(S.STROKE['X'], m, tempo(t), nxt - t, fol); gate = S.MUTE_LEN_MS / 1000.0 * float(tempo(t)) / 60.0
+            lay = mute_layout(stk, m, tempo(t), nxt - t, fol, xs); gate = S.MUTE_LEN_MS / 1000.0 * float(tempo(t)) / 60.0
         else:
-            lay = stroke_layout(S.STROKE[typ], m, tempo(t), nxt - t, fol); gate = params[12] * float(s)
+            lay = stroke_layout(stk, m, tempo(t), nxt - t, fol, xs); gate = params[12] * float(s)
         ht = params[26] / 100.0 * S.WINDOW * float(nxt - t)    # ±Hum T в долях: % окна удара
         st['pend'] = []
         twelve = params[28] >= 0.5          # 12 струн: копия +12, если не выше 127 и такой ноты нет в аккорде
@@ -422,7 +433,9 @@ def check_cc(rec, tol_at, spb_at, bars):
 
 def plugin_output(host, clap, block='256'):
     """Сценарий → мини-хост с настоящим STRUM.clap → ноты (доля, высота, длина, велосити)."""
-    lines = [f'tempo {S.TEMPO}']
+    with tempfile.NamedTemporaryFile('wb', suffix='.strm', delete=False) as f:
+        f.write(S.bank_blob()); state = f.name            # банк тестового проекта (этап 20): как ProcessorState набора
+    lines = [f'tempo {S.TEMPO}', f'state {state}']
     ev = [(t, 0, f'param {float(t)!r} {pid} {float(v)!r}') for pid, pts in S.LANES.items() for t, v in pts]
     ev += [(t, 1, f'{typ} {float(t)!r} {k} {v}') for t, typ, k, v in S.input_events()]
     lines += [l for _, _, l in sorted(ev, key=lambda e: (e[0], e[1]))]
@@ -430,7 +443,7 @@ def plugin_output(host, clap, block='256'):
     with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
         f.write(''.join(l + chr(10) for l in lines)); name = f.name
     out = subprocess.run([os.path.abspath(host), os.path.abspath(clap), '--script', name, block], capture_output=True, text=True).stdout
-    os.unlink(name)
+    os.unlink(name); os.unlink(state)
     spb = SR * 60 / S.TEMPO
     rec, open_ = [], {}
     for line in out.splitlines():

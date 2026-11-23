@@ -13,10 +13,16 @@ enum { STRUM_STEP_D, STRUM_STEP_U, STRUM_STEP_X, STRUM_STEP_REST, STRUM_STEP_TYP
 /* Струны шага: все, нижние 3, верхние 3 (по высоте; в аккорде из 3 и меньше — все). */
 enum { STRUM_STR_ALL, STRUM_STR_LOW, STRUM_STR_HIGH, STRUM_STR_N };
 
+/* Порядок струн (этап 20): ord[i] — номер струны i по высоте (0 — низкая), 0…6: момент внутри удара; 0 — не
+ * играет, одинаковые — вместе. pick 0 — номеров не трогали: порядок от направления и STR (как до этапа 20), ord не
+ * читается. Поля в конце: литералы {type, str, st} дают pick 0. */
+#define STRUM_ORD_MAX 6
 typedef struct {
     int          type;   /* STRUM_STEP_* */
-    int          str;    /* STRUM_STR_* */
+    int          str;    /* STRUM_STR_*; при pick 1 не читается */
     strum_stroke st;     /* TIME, SHAPE, START, END; у глушения играет только START */
+    int          pick;   /* 1 — порядок задан номерами ord */
+    uint8_t      ord[STRUM_CHORD_NOTES];
 } strum_step;
 
 typedef struct {
@@ -30,6 +36,9 @@ typedef struct { strum_pattern slot[STRUM_SLOTS]; } strum_bank;
 extern const strum_bank strum_factory_bank;
 /* Шаг типа type с настройками по умолчанию (TIME 100 %, SHAPE 80, силы макета v4), струны — все. */
 strum_step strum_step_default(int type);
+/* Номера по умолчанию на образце из 6 струн: от направления и STR (вниз — снизу 1, 2…; вверх — сверху), вне STR 0.
+ * У паузы — нули. Окно показывает их, пока pick 0; первая правка номера пишет их в ord. */
+void strum_step_default_ord(const strum_step *sp, uint8_t ord[STRUM_CHORD_NOTES]);
 
 /* Тройной буфер: пишет один поток (главный), читает один (аудио). Никто не ждёт, рваной копии не бывает. */
 typedef struct {

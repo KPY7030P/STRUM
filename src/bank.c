@@ -10,12 +10,12 @@
  * 1/4 (окно 0.95 · 250 мс = 237.5 мс) — DECISIONS, этап 14. */
 #define FT_D  { 19, 20, 100, 81 }
 #define FT_U  { 13,  0, 108, 96 }
-#define D  { STRUM_STEP_D,    STRUM_STR_ALL,  FT_D }
-#define U  { STRUM_STEP_U,    STRUM_STR_ALL,  FT_U }
-#define X  { STRUM_STEP_X,    STRUM_STR_ALL,  ST_X }
-#define R  { STRUM_STEP_REST, STRUM_STR_ALL,  ST_R }
-#define DL { STRUM_STEP_D,    STRUM_STR_LOW,  FT_D }
-#define UH { STRUM_STEP_U,    STRUM_STR_HIGH, FT_U }
+#define D  { STRUM_STEP_D,    STRUM_STR_ALL,  FT_D, 0, { 0 } }
+#define U  { STRUM_STEP_U,    STRUM_STR_ALL,  FT_U, 0, { 0 } }
+#define X  { STRUM_STEP_X,    STRUM_STR_ALL,  ST_X, 0, { 0 } }
+#define R  { STRUM_STEP_REST, STRUM_STR_ALL,  ST_R, 0, { 0 } }
+#define DL { STRUM_STEP_D,    STRUM_STR_LOW,  FT_D, 0, { 0 } }
+#define UH { STRUM_STEP_U,    STRUM_STR_HIGH, FT_U, 0, { 0 } }
 /* шаги за длиной рисунка — паузы */
 #define PAD R, R, R, R, R, R, R, R, R, R, R, R, R, R
 
@@ -32,9 +32,20 @@ const strum_bank strum_factory_bank = { {
 
 strum_step strum_step_default(int type)
 {
-    static const strum_step k[STRUM_STEP_TYPES] = { { STRUM_STEP_D, STRUM_STR_ALL, ST_D }, { STRUM_STEP_U, STRUM_STR_ALL, ST_U },
+    static const strum_step k[STRUM_STEP_TYPES] = { { STRUM_STEP_D, STRUM_STR_ALL, ST_D, 0, { 0 } }, { STRUM_STEP_U, STRUM_STR_ALL, ST_U, 0, { 0 } },
                                                     X, R };
     return k[type >= 0 && type < STRUM_STEP_TYPES ? type : STRUM_STEP_REST];
+}
+
+void strum_step_default_ord(const strum_step *sp, uint8_t ord[STRUM_CHORD_NOTES])
+{
+    int lo = 0, hi = STRUM_CHORD_NOTES;
+    if (sp->str == STRUM_STR_LOW) hi = 3;
+    if (sp->str == STRUM_STR_HIGH) lo = STRUM_CHORD_NOTES - 3;
+    for (int i = 0; i < STRUM_CHORD_NOTES; ++i) {
+        int in = sp->type != STRUM_STEP_REST && i >= lo && i < hi;
+        ord[i] = (uint8_t)(!in ? 0 : sp->type == STRUM_STEP_U ? hi - i : i - lo + 1);
+    }
 }
 
 /* ---------- тройной буфер ---------- */

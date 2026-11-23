@@ -255,7 +255,8 @@ static bool bank_eq(const strum_bank *a, const strum_bank *b)
         for (int k = 0; k < STRUM_STEPS; ++k) {
             const strum_step *x = &a->slot[s].step[k], *y = &b->slot[s].step[k];
             if (x->type != y->type || x->str != y->str || x->st.time != y->st.time || x->st.shape != y->st.shape ||
-                x->st.start != y->st.start || x->st.end != y->st.end) return false;
+                x->st.start != y->st.start || x->st.end != y->st.end || x->pick != y->pick ||
+                memcmp(x->ord, y->ord, sizeof x->ord)) return false;
         }
     }
     return true;
@@ -1115,8 +1116,8 @@ static void test21(void)
     static strum_bank bk, r;
     bk = strum_factory_bank;
     bk.slot[5].len = 13;
-    bk.slot[5].step[3] = (strum_step){ STRUM_STEP_X, STRUM_STR_HIGH, { 73, -40, 5, 127 } };
-    bk.slot[0].step[15] = (strum_step){ STRUM_STEP_D, STRUM_STR_LOW, { 0.5, 99.5, 1, 2 } };
+    bk.slot[5].step[3] = (strum_step){ STRUM_STEP_X, STRUM_STR_HIGH, { 73, -40, 5, 127 }, 1, { 3, 0, 2, 2, 1, 6 } };   /* этап 20: номера по кругу */
+    bk.slot[0].step[15] = (strum_step){ STRUM_STEP_D, STRUM_STR_LOW, { 0.5, 99.5, 1, 2 }, 0, { 0 } };
     strum_params p, q; strum_params_defaults(&p); p.v[STRUM_I_SLOT] = 5;
     static uint8_t b[STRUM_STATE_MAX_BYTES];
     size_t len = strum_state_save(&p, &bk, b, sizeof b);
@@ -1684,7 +1685,7 @@ static void test32(void)
     static strum_bank bk, r, keep;
     bk = strum_factory_bank;
     bk.slot[2].len = 11;
-    bk.slot[6].step[9] = (strum_step){ STRUM_STEP_X, STRUM_STR_LOW, { 77.5, -33, 12, 99 } };
+    bk.slot[6].step[9] = (strum_step){ STRUM_STEP_X, STRUM_STR_LOW, { 77.5, -33, 12, 99 }, 1, { 0, 6, 5, 4, 0, 1 } };
     CHECK(strum_bankfile_save(path, &bk), "запись файла");
     r = strum_factory_bank; r.slot[0].len = 3;
     CHECK(strum_bankfile_load(path, &r) && bank_eq(&bk, &r), "круг банк → файл → банк");
@@ -2231,6 +2232,114 @@ static void test37(void)
     CHECK(!strcmp(txt, "On") && strum_param_from_text(STRUM_I_TWELVE, "Off", &tv) && tv == 0, "сц.37: текст 12 Strings «%s»", txt);
 }
 
+/* Этап 20: перебор — номера порядка струн в шаге. */
+static strum_step pick_step(int type, double time, double shape, const char *ord)
+{
+    strum_step s = strum_step_default(type);
+    s.st.time = time; s.st.shape = shape; s.pick = 1;
+    for (int i = 0; i < 6; ++i) s.ord[i] = (uint8_t)(ord[i] - '0');
+    return s;
+}
+/* Ждём ноту key в момент x удара шага (start, lim до следующего) с силой START→END по x. */
+static void expect_pick(const char *what, int key, const strum_step *sp, double start, double lim, double x)
+{
+    double spb = SR * 60.0 / 120;
+    double off = sp->st.time / 100.0 * STRUM_WINDOW * lim * pow(x, pow(2.0, sp->st.shape / 100.0));
+    long long t = (long long)ceil((start + off) * spb);
+    int i = find_on(key, t, 1);
+    CHECK(i >= 0, "%s: нет note-on %d около %lld (x %.3f)", what, key, t, x);
+    int v = (int)floor(sp->st.start + (sp->st.end - sp->st.start) * x + 0.5);
+    if (i >= 0) CHECK((int)floor(g_rec[i].vel * 127 + 0.5) == v, "%s: key %d сила %d, ждали %d", what, key,
+                      (int)floor(g_rec[i].vel * 127 + 0.5), v);
+}
+static void test38(void)
+{
+    printf("сц.38 перебор: номера порядка\n");
+    /* аккорд C6 = E A D G B E (струны 6…1), 1/4 (шаг 0.5 доли), 120 BPM. Слот 1, 4 шага: */
+    static strum_bank bk; bk = strum_factory_bank;
+    strum_pattern *pt = &bk.slot[0];
+    pt->len = 4;
+    pt->step[0] = pick_step(STRUM_STEP_D, 100, 0, "100234");   /* бас, 3, 2, 1; струны 5 и 4 — 0 */
+    pt->step[1] = pick_step(STRUM_STEP_U, 100, 0, "123451");   /* бас и 1-я вместе, остальные по номеру */
+    pt->step[2] = pick_step(STRUM_STEP_D, 0, 80, "123456");    /* TIME 0 — всё разом */
+    pt->step[3] = pick_step(STRUM_STEP_D, 100, 0, "100003");   /* пропуск номера: 1-я струна через TIME */
+    ev e[20]; int n = chord_evs(e, 0, C6, 6, 0, 2, 0);
+    scen s; scen_init(&s, 120, e, n, 3); scen_param(&s, STRUM_P_DIVISION, 2); s.bank = &bk;
+    compare_blocks("сц.38", &s);
+    run(&s);
+    const char *w = "сц.38 «бас, 3, 2, 1»";
+    expect_pick(w, 40, &pt->step[0], 0, 0.5, 0); expect_pick(w, 55, &pt->step[0], 0, 0.5, 1 / 3.0);
+    expect_pick(w, 59, &pt->step[0], 0, 0.5, 2 / 3.0); expect_pick(w, 64, &pt->step[0], 0, 0.5, 1);
+    CHECK(count_on(0, 0.5, 120) == 4, "%s: 4 струны, номер 0 молчит (%d)", w, count_on(0, 0.5, 120));
+    w = "сц.38 бас и 1-я с одним номером";
+    int a = find_on(40, (long long)ceil(0.5 * SR / 2), 1), b = find_on(64, (long long)ceil(0.5 * SR / 2), 1);
+    CHECK(a >= 0 && b >= 0 && g_rec[a].t == g_rec[b].t, "%s: в один сэмпл", w);
+    for (int i = 1; i < 5; ++i) expect_pick(w, C6[i], &pt->step[1], 0.5, 0.5, i / 4.0);
+    CHECK(count_on(0.5, 1.0, 120) == 6, "%s: 6 струн (%d)", w, count_on(0.5, 1.0, 120));
+    w = "сц.38 TIME 0";
+    for (int i = 0; i < 6; ++i) CHECK(find_on(C6[i], (long long)ceil(1.0 * SR / 2), 0) >= 0, "%s: %d в сэмпл удара", w, C6[i]);
+    w = "сц.38 пропуск номера";
+    expect_pick(w, 40, &pt->step[3], 1.5, 0.5, 0); expect_pick(w, 64, &pt->step[3], 1.5, 0.5, 1);
+    CHECK(count_on(1.5, 2.0, 120) == 2, "%s: 2 струны (%d)", w, count_on(1.5, 2.0, 120));
+    check_pairs("сц.38");
+
+    /* 12 струн (этап 19): копия +12 каждой сыгранной струны — в тот же сэмпл, что своя струна; у молчащих копий нет */
+    scen_param(&s, STRUM_P_TWELVE, 1);
+    run(&s);
+    int orig = 0, paired = 0, copies = 0;
+    for (int i = 0; i < g_nrec; ++i) {
+        if (!g_rec[i].on) continue;
+        if (g_rec[i].copy) { copies++; continue; }
+        orig++;
+        for (int j = 0; j < g_nrec; ++j)
+            if (g_rec[j].on && g_rec[j].copy && g_rec[j].key == g_rec[i].key + 12 && g_rec[j].t == g_rec[i].t) { paired++; break; }
+    }
+    CHECK(orig == 18 && paired == orig && copies == orig, "сц.38: копии 12 струн за своей струной: струн %d, с копией %d, копий %d",
+          orig, paired, copies);
+    check_pairs("сц.38 12 струн");
+
+    /* Номера по умолчанию звучат как направление и STR: раскладка с pick 1 = раскладка с pick 0 — на образце из
+     * 6 струн и на аккордах из 1-6 нот у STR ALL, LOW (у HIGH — только 6 нот: номера стоят на струнах образца). */
+    bool same = true;
+    double bpms = 120 / 60000.0;
+    for (int t = 0; t < 3; ++t)
+        for (int sr = 0; sr < STRUM_STR_N; ++sr)
+            for (int nn = 1; nn <= 6; ++nn) {
+                if (sr == STRUM_STR_HIGH && nn < 6) continue;
+                strum_step p0 = strum_step_default(t); p0.str = sr; p0.st.shape = -37; p0.st.time = 61;
+                strum_step p1 = p0; p1.pick = 1; strum_step_default_ord(&p0, p1.ord);
+                int s0[6], s1[6]; double o0[6], o1[6], l0, l1; float v0[6], v1[6];
+                uint32_t q0 = 11, q1 = 11; strum_feel f0 = { 0.5, 7, 9, &q0 }, f1 = { 0.5, 7, 9, &q1 };
+                static const float hv[6] = { 0.9f, 0.3f, 0.5f, 1.0f, 0.7f, 0.2f };
+                int m0 = strum_step_layout(&p0, nn, bpms, 0.3, 0.4, &f0, hv, s0, o0, v0, &l0);
+                int m1 = strum_step_layout(&p1, nn, bpms, 0.3, 0.4, &f1, hv, s1, o1, v1, &l1);
+                bool ok = m0 == m1 && l0 == l1 && q0 == q1;
+                for (int k = 0; ok && k < m0; ++k) ok = s0[k] == s1[k] && o0[k] == o1[k] && v0[k] == v1[k];
+                if (!ok) { same = false; printf("  тип %d STR %d нот %d: m %d/%d\n", t, sr, nn, m0, m1); }
+            }
+    CHECK(same, "сц.38: номера по умолчанию = старый порядок (с разбросом, Follow)");
+    uint8_t o[6]; strum_step u = strum_step_default(STRUM_STEP_U); u.str = STRUM_STR_HIGH;
+    strum_step_default_ord(&u, o);
+    CHECK(o[0] == 0 && o[2] == 0 && o[3] == 3 && o[4] == 2 && o[5] == 1, "сц.38: вверх HIGH → 0 0 0 3 2 1");
+
+    /* старый проект и файл банка (поля 1-7, без номеров): pick 0, звук прежний; круг нового — номера целы */
+    static uint8_t m[256]; uint8_t *z = m;
+    memcpy(z, "STRM", 4); z += 4; z = w32(z, 1);
+    z = w32(z, STRUM_STATE_BLOCK_BANK); uint8_t *blen = z; z += 4; uint8_t *body = z;
+    z = w32(z, 1); z = w32(z, 2); z = w32(z, 1); z = w32(z, 3);
+    z = w32(z, STRUM_SF_TYPE); z = w64(z, STRUM_STEP_D); z = w32(z, STRUM_SF_STR); z = w64(z, STRUM_STR_LOW);
+    z = w32(z, STRUM_SF_TIME); z = w64(z, 40);
+    w32(blen, (uint32_t)(z - body));
+    static strum_bank r;
+    strum_params pp;
+    CHECK(strum_state_load(&pp, &r, m, (size_t)(z - m)) && r.slot[0].step[0].pick == 0 && r.slot[0].step[0].str == STRUM_STR_LOW &&
+          r.slot[0].step[0].st.time == 40 && r.slot[0].step[1].pick == 0, "сц.38: старый проект — pick 0, STR LOW");
+    CHECK(strum_state_load_bank(&r, m, (size_t)(z - m)) && r.slot[0].step[0].pick == 0, "сц.38: старый файл банка — pick 0");
+    static uint8_t big[STRUM_STATE_MAX_BYTES];
+    size_t len = strum_state_save(&pp, &bk, big, sizeof big);
+    CHECK(len > 0 && strum_state_load(&pp, &r, big, len) && bank_eq(&r, &bk), "сц.38: номера переживают сохранение");
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -2242,7 +2351,7 @@ int main(void)
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
     test27(); test28(); test29(); test30(); test31(); test32();
-    test33(); test34(); test35(); test36(); test37();
+    test33(); test34(); test35(); test36(); test37(); test38();
     test_layout();
     CHECK(g_hit_bad == 0 && g_hit_ons > 1000, "записи ударов = выход: %d прогонов, не совпало %d, note-on %d", g_hit_runs, g_hit_bad, g_hit_ons);
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
