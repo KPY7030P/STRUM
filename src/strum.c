@@ -241,6 +241,27 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     }
 }
 
+void strum_ord_map(const uint8_t ord[STRUM_CHORD_NOTES], int n, uint8_t note[STRUM_CHORD_NOTES], bool live[STRUM_CHORD_NOTES])
+{
+    if (n > STRUM_CHORD_NOTES) n = STRUM_CHORD_NOTES;
+    int win[STRUM_CHORD_NOTES];
+    for (int i = 0; i < STRUM_CHORD_NOTES; ++i) { win[i] = -1; note[i] = 0; live[i] = false; }
+    for (int s = 0; s < STRUM_CHORD_NOTES; ++s) {
+        int i = s < 3 ? (s < n - 1 ? s : n - 1) : (s - (STRUM_CHORD_NOTES - n) > 0 ? s - (STRUM_CHORD_NOTES - n) : 0);
+        if (i < 0 || !ord[s] || ord[s] > STRUM_ORD_MAX) continue;
+        if (win[i] < 0 || ord[s] < ord[win[i]]) win[i] = s;
+    }
+    bool on[STRUM_ORD_MAX + 1] = { false }, got[STRUM_ORD_MAX + 1] = { false };
+    for (int s = 0; s < STRUM_CHORD_NOTES; ++s) if (ord[s] <= STRUM_ORD_MAX) on[ord[s]] = true;
+    for (int i = 0; i < n; ++i) if (win[i] >= 0) { got[ord[win[i]]] = true; live[win[i]] = true; }
+    for (int i = 0; i < n; ++i) {
+        if (win[i] < 0) continue;
+        int r = ord[win[i]], c = r;
+        for (int q = 1; q < r; ++q) if (on[q] && !got[q]) --c;      /* выпал из-за нехватки нот */
+        note[i] = (uint8_t)c;
+    }
+}
+
 int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double window, double gate_beats,
                       const strum_feel *feel, const float held_vel[], int str[], double off[], float vel[], double *len)
 {
@@ -251,14 +272,16 @@ int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double w
         /* этап 20: номера порядка. Играют струны с номером > 0, по номеру; равные — вместе, между собой в порядке
          * направления. Номер — момент: x = (номер − меньший)/(больший − меньший) среди играющих струн аккорда
          * (меньший — первый, больший — через TIME; пропуск номера — пауза в ударе). Глушение: (номер − меньший) раз
-         * по 1.5 мс. */
+         * по 1.5 мс. Аккорд меньше 6 нот — номера через strum_ord_map (этап 24). */
         int m = 0, mn = 0, mx = 0;
         float in_vel[STRUM_CHORD_NOTES];
         double x[STRUM_CHORD_NOTES];
+        uint8_t no[STRUM_CHORD_NOTES]; bool live[STRUM_CHORD_NOTES];
+        strum_ord_map(sp->ord, n, no, live);
         for (int r = 1; r <= STRUM_ORD_MAX; ++r)
             for (int q = 0; q < n; ++q) {
                 int i = sp->type == STRUM_STEP_U ? n - 1 - q : q;
-                if (sp->ord[i] != r) continue;
+                if (no[i] != r) continue;
                 str[m] = i; in_vel[m] = held_vel ? held_vel[i] : 1.0f; x[m] = r; ++m;
                 if (!mn) mn = r;
                 mx = r;

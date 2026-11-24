@@ -74,6 +74,21 @@ PICK_STEPS = [
 _TYPE, _STR = {'D': 0, 'U': 1, 'X': 2, '-': 3}, {'A': 0, 'L': 1, 'H': 2}
 
 
+def ord_map(od, n):
+    """Этап 24 (src/strum.c strum_ord_map): номера 6 струн → номера n нот аккорда. Струны 0-2 — на нижние ноты,
+    3-5 — на верхние; нота берёт меньший ненулевой номер; номер, не доставшийся ни одной ноте, выпадает (выше — сдвиг)."""
+    ord6 = [int(c) for c in od]
+    if n >= 6:
+        return ord6
+    win = [0] * n
+    for s, r in enumerate(ord6):
+        i = min(s, n - 1) if s < 3 else max(s - (6 - n), 0)
+        if r and (not win[i] or r < win[i]):
+            win[i] = r
+    lost = set(ord6) - set(win) - {0}
+    return [r - sum(1 for q in lost if q < r) if r else 0 for r in win]
+
+
 def slot_steps(slot):
     """Шаги слота банка тестового проекта (до длины рисунка)."""
     if slot == PICK_SLOT:
