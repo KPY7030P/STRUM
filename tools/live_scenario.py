@@ -436,9 +436,9 @@ LOOP = (bar(45), bar(49))
 LAST_BAR = 240       # проверка записи — до конца такта 240 плюс хвост Gate (221-230 — этап 23, 231-240 — этап 24)
 
 
-def tempo_at(t):
-    """Темп в момент t (после ступени в t — новый)."""
-    pts = TEMPO_POINTS
+def tempo_at(t, pts=None):
+    """Темп в момент t (после ступени в t — новый). pts — карта темпа, по умолчанию TEMPO_POINTS."""
+    pts = pts or TEMPO_POINTS
     if t < pts[0][0]: return F(pts[0][1])
     for i in range(len(pts) - 1, -1, -1):
         if pts[i][0] <= t:
@@ -448,24 +448,24 @@ def tempo_at(t):
             return F(pts[i][1])
 
 
-def live_tempo_at(t):
+def live_tempo_at(t, pts=None):
     """Темп, который Live отдаёт плагину в момент t. Live ведёт автоматизацию темпа кусками по 1/4 доли: внутри куска
     темп постоянный, такой, чтобы кусок длился столько же, сколько по карте (журнал STRUM этапа 3, такты 31-41:
     ступень 140 -> 100 на 39.1.4 дала 120.69 на 39.1.25-39.1.5, рампа — ступеньки по 1/4 доли).
     Плагин берёт темп начала блока: момент ровно на границе куска — блок начался раньше, темп прошлого куска."""
     a = max(F(0), F(math.ceil(t * 4) - 1, 4))
-    return F(1, 4) * 60 / F(seconds_at(a + F(1, 4)) - seconds_at(a))
+    return F(1, 4) * 60 / F(seconds_at(a + F(1, 4), pts) - seconds_at(a, pts))
 
 
-def tempo_steps():
+def tempo_steps(pts=None):
     """Моменты ступеней темпа."""
-    return [a for (a, va), (b, vb) in zip(TEMPO_POINTS, TEMPO_POINTS[1:]) if a == b and va != vb]
+    pts = pts or TEMPO_POINTS
+    return [a for (a, va), (b, vb) in zip(pts, pts[1:]) if a == b and va != vb]
 
 
-def seconds_at(t):
+def seconds_at(t, pts=None):
     """Время от начала таймлайна до доли t, по карте темпа (рампа — интеграл 60/темп)."""
-    import math
-    pts, s, prev = TEMPO_POINTS, 0.0, F(0)
+    pts, s = pts or TEMPO_POINTS, 0.0
     segs = [(F(0), pts[0][0], pts[0][1], pts[0][1])] +            [(a, b, va, vb) for (a, va), (b, vb) in zip(pts, pts[1:]) if b > a] + [(pts[-1][0], None, pts[-1][1], pts[-1][1])]
     for a, b, va, vb in segs:
         if t <= a: break
@@ -478,13 +478,13 @@ def seconds_at(t):
     return s
 
 
-def beat_at_seconds(sec):
+def beat_at_seconds(sec, pts=None):
     """Обратная к seconds_at (бисекция)."""
     lo, hi = 0.0, 1.0
-    while seconds_at(F(hi)) < sec: hi *= 2
+    while seconds_at(F(hi), pts) < sec: hi *= 2
     for _ in range(80):
         mid = (lo + hi) / 2
-        if seconds_at(F(mid)) < sec: lo = mid
+        if seconds_at(F(mid), pts) < sec: lo = mid
         else: hi = mid
     return (lo + hi) / 2
 
@@ -506,3 +506,185 @@ def input_events():
             ev.append((t0 + s, 'on', k, v))
             ev.append((t0 + s + d, 'off', k, 0))
     return sorted(ev, key=lambda e: e[0])
+
+
+# ---------- этап 25: пары дорожек, все играют одновременно ----------
+# Набор — пары дорожек «STRUM …» (плагин, клипы, ленты) и «Запись …» (MIDI From = этот STRUM, Drift, Arm). Каждая пара
+# играет свои куски сценария: кусок — (первый, последний исходный такт, такт дорожки), сдвиг — целые такты (сетка Start,
+# этапа 21 и куски темпа Live по 1/4 доли не сдвигаются). Номера тактов в сверке и чек-листах — исходные (имена
+# сценариев); где лежит такт — python tools/live_scenario.py --where 162. Темп общий на набор: карта темпа набора —
+# куски темповой пары, остальные куски стоят там, где темп TEMPO на весь кусок с хвостом (docs/DECISIONS.md, этап 25).
+# Новые такты сценария дописываются сюда: клип вне раскладки — ошибка сверки.
+# Фаза 1 — такты дорожки 1-16, темп 70: все нетемповые куски. Потом темповая пара одна (такт дорожки 18 = такт 25),
+# в её окне 70 (такты дорожки 44-47 = 51-54) стоят короткие куски (этап 24). Куски режутся только там, где модель
+# показала, что они не зависят друг от друга (хвост прошлого клипа не обрывается ударом следующего).
+TEMPO_PAIR = 0
+LAYOUT = [
+    [(25, 60, 18), (137, 153, 54)],                                 # темп, луп 45-48
+    [(1, 2, 1), (3, 5, 4), (6, 6, 8), (7, 13, 10)],
+    [(15, 24, 1), (83, 84, 12), (85, 86, 15)],
+    [(61, 76, 1), (232, 235, 44)],
+    [(77, 82, 1), (87, 88, 8), (89, 92, 11)],
+    [(93, 104, 1), (109, 110, 14), (237, 237, 44)],
+    [(105, 108, 1), (111, 112, 6), (113, 116, 9), (131, 132, 14)],
+    [(117, 130, 1)],
+    [(133, 136, 1), (155, 158, 6), (160, 161, 11), (182, 183, 14)],
+    [(162, 166, 1), (167, 171, 7), (172, 175, 13)],
+    [(185, 186, 1), (188, 188, 4), (192, 195, 6), (196, 197, 11), (207, 208, 14)],
+    [(202, 205, 1), (209, 210, 6), (222, 223, 9), (225, 226, 12), (228, 229, 15)],
+]
+
+
+def pair_name(p):
+    """Имя пары по исходным тактам: «25-60 137-153»."""
+    return ' '.join(f'{a}-{b}' if a != b else f'{a}' for a, b, _ in LAYOUT[p])
+
+
+def pieces():
+    """Все куски: (пара, первый, последний исходный такт, такт дорожки)."""
+    return [(p, a, b, lb) for p, pcs in enumerate(LAYOUT) for a, b, lb in pcs]
+
+
+def piece_of(t):
+    """Кусок, в исходные такты которого попадает момент t (исходный), или None."""
+    return next((pc for pc in pieces() if bar(pc[1]) <= t < bar(pc[2] + 1)), None)
+
+
+def _project_tempo():
+    """Карта темпа набора: куски темповой пары на своих местах, между ними — TEMPO."""
+    pts = [(F(0), TEMPO)]
+    for a, b, lb in sorted(LAYOUT[TEMPO_PAIR], key=lambda x: x[2]) if LAYOUT else []:
+        d, t0, t1 = bar(lb) - bar(a), bar(a), bar(b + 1)
+        pts += [(t0 + d, pts[-1][1]), (t0 + d, tempo_at(t0))]
+        pts += [(t + d, v) for t, v in TEMPO_POINTS if t0 <= t <= t1]
+        pts += [(t1 + d, tempo_at(t1 - F(1, 10 ** 9))), (t1 + d, TEMPO)]
+    out = []
+    for p in pts:                    # без повторов одной точки
+        if not out or out[-1] != p: out.append(p)
+    return out
+
+
+class Lane:
+    """События одной пары во времени её дорожки; sequential() — весь сценарий подряд в исходном времени."""
+    def __init__(self, pcs, tempo_points, name):
+        self.pieces = sorted(pcs, key=lambda x: x[2])      # (первый, последний исходный такт, такт дорожки)
+        self.tempo_points, self.name = tempo_points, name
+        self.inputs, self.lanes, self.cc, self.clips = [], {}, {}, []   # клип: (такт дорожки, длина, имя, ноты, исходный такт)
+        for a, b, lb in self.pieces:
+            d, t0, t1 = bar(lb) - bar(a), bar(a), bar(b + 1)
+            for sb, ln, nm, notes in CLIPS:
+                if a <= sb <= b:
+                    self.clips.append((sb + lb - a, ln, nm, notes, sb))
+                    for k, s, dur, v in notes:
+                        self.inputs += [(bar(sb) + s + d, 'on', k, v), (bar(sb) + s + dur + d, 'off', k, 0)]
+            for pid in PARAMS:               # на старте куска — значение лент исходного момента, дальше — их точки
+                pts = self.lanes.setdefault(pid, [])
+                v0 = lane_value(pid, t0)
+                if v0 != (pts[-1][1] if pts else PARAMS[pid][3]): pts.append((t0 + d, v0))
+                pts += [(t + d, v) for t, v in LANES.get(pid, []) if t0 < t < t1]
+                v1 = lane_value(pid, t1)     # после куска — значение сценария: у ленты всегда есть ступень (Live
+                if pts and v1 != pts[-1][1]: pts.append((t1 + d, v1))   # не применяет ленту без смены значения)
+            for cb, ctrl, cps in CC_ENVS:
+                if a <= cb <= b:
+                    self.cc.setdefault(ctrl, []).extend((bar(cb) + F(t) + d, v) for t, v in cps)
+        self.lanes = {pid: pts for pid, pts in self.lanes.items() if pts}
+        self.inputs.sort(key=lambda e: e[0])
+        self.end = bar(max((lb + b - a + 1 for a, b, lb in self.pieces), default=1) + 2)
+
+    def offset_at(self, t):
+        """Сдвиг (доли) куска, который на дорожке начался последним до t: хвосты — к своему куску, нота чуть раньше
+        начала куска (допуск записи) — к нему же; хвост прошлого куска гаснет за долю до него (layout_check)."""
+        d = F(0)
+        for a, b, lb in self.pieces:
+            if bar(lb) - F(1, 2) <= t: d = bar(lb) - bar(a)
+        return d
+
+    def to_orig(self, t):
+        return t - float(self.offset_at(t)) if isinstance(t, float) else t - self.offset_at(t)
+
+
+def sequential():
+    """Весь сценарий подряд с исходной картой темпа: так он звучал до этапа 25 (самопроверка раскладки)."""
+    lane = Lane([], TEMPO_POINTS, 'подряд')
+    lane.inputs, lane.lanes, lane.cc = input_events(), LANES, cc_events()
+    lane.clips = [(sb, ln, nm, notes, sb) for sb, ln, nm, notes in CLIPS]
+    lane.pieces = [(1, LAST_BAR, 1)]
+    lane.end = bar(LAST_BAR + 3)
+    return lane
+
+
+PROJECT_TEMPO = _project_tempo()
+
+
+def lanes():
+    """Пары набора: Lane на каждую, в порядке LAYOUT."""
+    return [Lane(pcs, PROJECT_TEMPO, pair_name(p)) for p, pcs in enumerate(LAYOUT)]
+
+
+def project_bars():
+    """Длина набора в тактах: до последнего такта последнего куска."""
+    return max(lb + b - a for _, a, b, lb in pieces())
+
+
+def project_loop():
+    """Луп-скобка LOOP на месте своего куска в наборе."""
+    pc = piece_of(LOOP[0])
+    d = bar(pc[3]) - bar(pc[1])
+    return LOOP[0] + d, LOOP[1] + d
+
+
+def layout_errors():
+    """Проверки раскладки без модели: каждый клип и огибающая CC — ровно в одном куске и не выходит за него; куски не
+    налезают; кусок не темповой пары стоит там, где темп TEMPO и в сценарии, и в наборе (с долей до; в наборе и с долей после —
+    хвост; что хвост короче доли, проверяет check_live_recording).
+    Проверки по модели (хвост не налезает на следующий кусок, пары == подряд) — в check_live_recording.py."""
+    err = []
+    pcs = pieces()
+    for sb, ln, nm, notes in CLIPS:
+        own = [pc for pc in pcs if pc[1] <= sb <= pc[2]]
+        end = bar(sb) + max(s + d for _, s, d, _ in notes)
+        if len(own) != 1: err.append(f'клип «{nm}»: в кусках раскладки {len(own)} раз, нужно 1')
+        elif end > bar(own[0][2] + 1): err.append(f'клип «{nm}» выходит за кусок {own[0][1]}-{own[0][2]}')
+    for b, ctrl, _ in CC_ENVS:
+        if not any(pc[1] <= b <= pc[2] for pc in pcs): err.append(f'огибающая CC {ctrl} такта {b} вне раскладки')
+    for i, x in enumerate(pcs):
+        for y in pcs[i + 1:]:
+            if x[1] <= y[2] and y[1] <= x[2]: err.append(f'куски {x[1]}-{x[2]} и {y[1]}-{y[2]}: одни такты дважды')
+            if x[0] == y[0] and x[3] <= y[3] + y[2] - y[1] and y[3] <= x[3] + x[2] - x[1]:
+                err.append(f'пара {pair_name(x[0])}: куски {x[1]}-{x[2]} и {y[1]}-{y[2]} налезают')
+
+    def flat(pts, t0, t1):           # темп TEMPO на всём [t0, t1)
+        return tempo_at(t0, pts) == TEMPO and all(not t0 <= t < t1 or v == TEMPO for t, v in pts)
+    for p, a, b, lb in pcs:
+        if p == TEMPO_PAIR: continue
+        d = bar(lb) - bar(a)
+        t0, t1 = max(F(0), bar(a) - 1), bar(b + 1) + 1
+        if not flat(TEMPO_POINTS, t0, t1 - 1): err.append(f'кусок {a}-{b}: в сценарии темп не {TEMPO}')
+        if not flat(PROJECT_TEMPO, max(F(0), t0 + d), t1 + d):
+            err.append(f'кусок {a}-{b} на такте дорожки {lb}: темп набора там не {TEMPO}')
+    return err
+
+
+def where(a, b):
+    """Где лежат исходные такты a-b: [(имя пары, первый исходный, первый и последний такт дорожки)]."""
+    out = []
+    for p, pa, pb, lb in pieces():
+        lo, hi = max(a, pa), min(b, pb)
+        if lo <= hi: out.append((pair_name(p), lo, lo + lb - pa, hi + lb - pa))
+    return sorted(out, key=lambda x: x[1])
+
+
+if __name__ == '__main__':
+    import sys
+    if len(sys.argv) == 3 and sys.argv[1] == '--where':
+        a, _, b = sys.argv[2].partition('-')
+        a, b = int(a), int(b or a)
+        hits = where(a, b)
+        if not hits: sys.exit(f'такты {a}-{b}: в раскладке их нет (тихие такты или вне сценария)')
+        for name, o, la, lb in hits:
+            print(f'исходный такт {o}: пара «STRUM {name}» / «Запись {name}», такты дорожки {la}-{lb}')
+        print(f'probe: --bars {min(h[2] for h in hits)}-{max(h[3] for h in hits)}')
+    else:
+        for p in range(len(LAYOUT)): print(f'пара {p + 1}: {pair_name(p)}')
+        print(f'набор: {project_bars()} тактов, {seconds_at(bar(project_bars() + 1), PROJECT_TEMPO):.0f} с')
+        for e in layout_errors(): print('ОШИБКА:', e)

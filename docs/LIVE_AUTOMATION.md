@@ -15,6 +15,13 @@ docs/DECISIONS.md, 2026-11-21.
 python ../ableton-probe/probe.py run --config ableton-probe.json --bars 1-24 && python tools/check_live_recording.py "live/STRUM Test Project/STRUM Auto.als" --bars 1-24
 ```
 
+С этапа 25 набор — пары дорожек, все играют одновременно (docs/DECISIONS.md, этап 25). `--bars` у probe — такты
+**дорожки** набора, у `check_live_recording.py` — **исходные** такты сценария. Полный прогон — `probe ... --bars 1-70`
+и сверка без `--bars` (≈3 мин игры). Свои такты этапа: `python tools/live_scenario.py --where 162-175` печатает пару и
+такты дорожки для probe; сверка — `--bars 162-175`. Луп этапа 2: `probe ... --bars 18-41 --loop 38-41 --passes 2`,
+сверка `--bars 25-48`. probe чистит и армит одну дорожку записи из `ableton-probe.json` (темповой пары); остальные
+«Запись …» армит сам генератор, они пустые.
+
 Из worktree (`.claude/worktrees/<имя>`) путь к probe — `../../../../ableton-probe/probe.py` или полный
 `D:/ALL/MUSIC/TECH/MYPLUGINS/ableton-probe/probe.py`.
 

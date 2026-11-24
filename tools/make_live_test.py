@@ -262,108 +262,152 @@ def automate_points(envs_parent, pointee, points):
 
 tid = max(int(t.get('Id')) for t in all_tracks) + 1
 
-# ---------- дорожка 1: плагин ----------
-plug_t = copy.deepcopy(drift_src); plug_t.set('Id', str(tid)); tid += 1
-clear(plug_t)
-devs = plug_t.find('DeviceChain/DeviceChain/Devices')
-for d in list(devs): devs.remove(d)
-plugin = ET.parse(STRUM_TEMPLATE if os.path.exists(STRUM_TEMPLATE) else TEMPLATE).getroot()
-plugin.set('Id', '0')
-info = plugin.find('PluginDesc/Vst3PluginInfo')
-info.find('Name').set('Value', PLUGIN_NAME)
-info.find('NumAudioInputs').set('Value', '0')
-info.find('NumAudioOutputs').set('Value', str(PLUGIN_AUDIO_OUTS))
-for uid in (info.find('Uid'), info.find('Preset/Vst3Preset/Uid')):
-    for i, v in enumerate(vst3_uid_fields(PLUGIN_CLAP_ID)):
-        uid.find(f'Fields.{i}').set('Value', str(v))
-plugin.find('UserName').set('Value', '')
-# Этап 20: состояние плагина — банк тестового проекта (заводской, слот 4 — перебор), hex как пишет Live
-_hex = S.bank_blob().hex().upper()
-info.find('Preset/Vst3Preset/ProcessorState').text = '\n' + '\n'.join(_hex[i:i + 80] for i in range(0, len(_hex), 80)) + '\n'
-# Слоты параметров STRUM: ParameterId = id CLAP (wrapper: VST3 id = CLAP id), Manual = значение по умолчанию 0..1
-plist = plugin.find('ParameterList')
-if not os.path.exists(STRUM_TEMPLATE):
-    for c in list(plist): plist.remove(c)
-    for i, (pid, (name, lo, hi, d, _)) in enumerate(S.PARAMS.items()):
-        slot = ET.fromstring(PARAM_SLOT)
-        slot.set('Id', str(i))
-        slot.find('ParameterName').set('Value', name)
-        slot.find('ParameterId').set('Value', str(pid))
-        slot.find('VisualIndex').set('Value', str(i))
-        slot.find('ParameterValue/Manual').set('Value', repr(S.normalized(pid, d)))
-        plist.append(slot)
-for e in plugin.iter('BrowserContentPath'):   # откуда устройство перетащили в браузере (чужой плагин)
-    e.set('Value', '')
-for sc in plugin.iter('SideChain'):
-    sc.find('OnOff/Manual').set('Value', 'false')
-devs.append(plugin)
-renumber(plug_t)
-set_name(plug_t, PLUGIN_NAME)
-plug_t.find('Color').set('Value', '13')
-set_routing(plug_t, 'MidiInputRouting', 'MidiIn/External.All/-1', 'Ext: All Ins')
-# Arm выключен: иначе запись с таймлайна перезапишет клипы-сценарии. Для игры с клавиатуры армить вручную.
-set_arm_monitor(plug_t, False, 1)
 
-# ---------- дорожка 2: Drift, MIDI From = дорожка 1 / плагин ----------
-synth_t = copy.deepcopy(drift_src); synth_t.set('Id', str(tid)); tid += 1
-clear(synth_t)
-devs = synth_t.find('DeviceChain/DeviceChain/Devices')
-for d in list(devs):
-    if d.tag != 'Drift': devs.remove(d)
-# Пэд демо (атака 0.11 с, sustain 0.8) сливает удар в один аккорд: делаем щипок — каждая струна слышна отдельно
-drift = devs.find('Drift')
-for name, v in (('Envelope1_Attack', 0.001), ('Envelope1_Decay', 1.0), ('Envelope1_Sustain', 0.0),
-                ('Envelope1_Release', 0.3)):
-    drift.find(f'{name}/Manual').set('Value', repr(v))
-drift.find('Global_VoiceMode').set('Value', '0')          # Poly
-renumber(synth_t)
-set_name(synth_t, 'Звук (Drift)')
-synth_t.find('Color').set('Value', '26')
-# MIDI-выход устройства: MidiIn/Track.<дорожка>/DeviceOut.<Id устройства>.<канал, -1 = все>
-# (снято с проекта, сохранённого Live 12.3, 2026-11-21)
-PLUG_OUT = f'MidiIn/Track.{plug_t.get("Id")}/DeviceOut.{plugin.get("Id")}.-1'
-set_routing(synth_t, 'MidiInputRouting', PLUG_OUT, PLUGIN_NAME, PLUGIN_NAME)
-set_arm_monitor(synth_t, False, 0)
+def make_plugin():
+    """Устройство STRUM: шаблон VST3, Uid из CLAP id, банк тестового проекта, слоты параметров."""
+    plugin = ET.parse(STRUM_TEMPLATE if os.path.exists(STRUM_TEMPLATE) else TEMPLATE).getroot()
+    plugin.set('Id', '0')
+    info = plugin.find('PluginDesc/Vst3PluginInfo')
+    info.find('Name').set('Value', PLUGIN_NAME)
+    info.find('NumAudioInputs').set('Value', '0')
+    info.find('NumAudioOutputs').set('Value', str(PLUGIN_AUDIO_OUTS))
+    for uid in (info.find('Uid'), info.find('Preset/Vst3Preset/Uid')):
+        for i, v in enumerate(vst3_uid_fields(PLUGIN_CLAP_ID)):
+            uid.find(f'Fields.{i}').set('Value', str(v))
+    plugin.find('UserName').set('Value', '')
+    # Этап 20: состояние плагина — банк тестового проекта (заводской, слот 4 — перебор), hex как пишет Live
+    _hex = S.bank_blob().hex().upper()
+    info.find('Preset/Vst3Preset/ProcessorState').text = '\n' + '\n'.join(_hex[i:i + 80] for i in range(0, len(_hex), 80)) + '\n'
+    # Слоты параметров STRUM: ParameterId = id CLAP (wrapper: VST3 id = CLAP id), Manual = значение по умолчанию 0..1
+    plist = plugin.find('ParameterList')
+    if not os.path.exists(STRUM_TEMPLATE):
+        for c in list(plist): plist.remove(c)
+        for i, (pid, (name, lo, hi, d, _)) in enumerate(S.PARAMS.items()):
+            slot = ET.fromstring(PARAM_SLOT)
+            slot.set('Id', str(i))
+            slot.find('ParameterName').set('Value', name)
+            slot.find('ParameterId').set('Value', str(pid))
+            slot.find('VisualIndex').set('Value', str(i))
+            slot.find('ParameterValue/Manual').set('Value', repr(S.normalized(pid, d)))
+            plist.append(slot)
+    for e in plugin.iter('BrowserContentPath'):   # откуда устройство перетащили в браузере (чужой плагин)
+        e.set('Value', '')
+    for sc in plugin.iter('SideChain'):
+        sc.find('OnOff/Manual').set('Value', 'false')
+    return plugin
 
-# ---------- дорожка 3: запись MIDI-выхода плагина (без инструмента) ----------
-rec_t = copy.deepcopy(drift_src); rec_t.set('Id', str(tid)); tid += 1
-clear(rec_t)
-devs = rec_t.find('DeviceChain/DeviceChain/Devices')
-for d in list(devs): devs.remove(d)
-renumber(rec_t)
-set_name(rec_t, 'Запись выхода')
-rec_t.find('Color').set('Value', '2')
-set_routing(rec_t, 'MidiInputRouting', PLUG_OUT, PLUGIN_NAME, PLUGIN_NAME)
-set_arm_monitor(rec_t, True, 1)
 
-# ---------- СЦЕНАРИИ (tools/live_scenario.py) ----------
 CLIP_COLOR = 13
-for start_bar, length, name, notes in S.CLIPS:
-    add_clip(plug_t, name, float(S.bar(start_bar)), float(length),
-             [(k, float(st), float(d), v) for k, st, d, v in notes], CLIP_COLOR,
-             [(ctrl, pts) for b, ctrl, pts in S.CC_ENVS if b == start_bar])
 
-# Ленты STRUM: по AutomationTarget слота с нужным ParameterId; значения 0..1
-targets = {int(p.find('ParameterId').get('Value')): p.find('ParameterValue/AutomationTarget').get('Id')
-           for p in plugin.find('ParameterList')}
-for pid, pts in S.LANES.items():
-    initial = S.PARAMS[pid][3]
-    if pts and pts[0][0] == 0:                 # ступенька на самом такте 1 — это начальное значение
-        initial, pts = pts[0][1], pts[1:]
-    automate_steps(plug_t, targets[pid], S.normalized(pid, initial), [(float(t), S.normalized(pid, v)) for t, v in pts])
 
-# Темп: 70 BPM на тактах 1-24 (тест 1 спецификации), дальше — лента темпа по S.TEMPO_POINTS (этап 2)
+def make_pair(lane, color):
+    """Пара этапа 25: «STRUM …» — плагин, клипы и ленты кусков сценария; «Запись …» — MIDI From = этот STRUM,
+    Drift (пару слышно соло), Arm: сюда пишется выход плагина."""
+    global tid
+    plug_t = copy.deepcopy(drift_src); plug_t.set('Id', str(tid)); tid += 1
+    clear(plug_t)
+    devs = plug_t.find('DeviceChain/DeviceChain/Devices')
+    for d in list(devs): devs.remove(d)
+    plugin = make_plugin()
+    devs.append(plugin)
+    renumber(plug_t)
+    name = f'{PLUGIN_NAME} {lane.name}'
+    set_name(plug_t, name)
+    plug_t.find('Color').set('Value', str(color))
+    set_routing(plug_t, 'MidiInputRouting', 'MidiIn/External.All/-1', 'Ext: All Ins')
+    # Arm выключен: иначе запись с таймлайна перезапишет клипы-сценарии. Для игры с клавиатуры армить вручную.
+    set_arm_monitor(plug_t, False, 1)
+    # клипы сценария на месте куска; имя клипа начинается с исходных тактов
+    for start_bar, length, cname, notes, orig_bar in lane.clips:
+        add_clip(plug_t, cname, float(S.bar(start_bar)), float(length),
+                 [(k, float(st), float(d), v) for k, st, d, v in notes], CLIP_COLOR,
+                 [(ctrl, pts) for b, ctrl, pts in S.CC_ENVS if b == orig_bar])
+    # ленты STRUM: по AutomationTarget слота с нужным ParameterId; значения 0..1
+    targets = {int(p.find('ParameterId').get('Value')): p.find('ParameterValue/AutomationTarget').get('Id')
+               for p in plugin.find('ParameterList')}
+    for pid, pts in lane.lanes.items():
+        initial = S.PARAMS[pid][3]
+        if pts and pts[0][0] == 0:                 # ступенька на самом такте 1 — это начальное значение
+            initial, pts = pts[0][1], pts[1:]
+        automate_steps(plug_t, targets[pid], S.normalized(pid, initial), [(float(t), S.normalized(pid, v)) for t, v in pts])
+
+    rec_t = copy.deepcopy(drift_src); rec_t.set('Id', str(tid)); tid += 1
+    clear(rec_t)
+    devs = rec_t.find('DeviceChain/DeviceChain/Devices')
+    for d in list(devs):
+        if d.tag != 'Drift': devs.remove(d)
+    # Пэд демо (атака 0.11 с, sustain 0.8) сливает удар в один аккорд: делаем щипок — каждая струна слышна отдельно
+    drift = devs.find('Drift')
+    for pn, v in (('Envelope1_Attack', 0.001), ('Envelope1_Decay', 1.0), ('Envelope1_Sustain', 0.0),
+                  ('Envelope1_Release', 0.3)):
+        drift.find(f'{pn}/Manual').set('Value', repr(v))
+    drift.find('Global_VoiceMode').set('Value', '0')          # Poly
+    renumber(rec_t)
+    set_name(rec_t, f'Запись {lane.name}')
+    rec_t.find('Color').set('Value', str(color))
+    # MIDI-выход устройства: MidiIn/Track.<дорожка>/DeviceOut.<Id устройства>.<канал, -1 = все>
+    # (снято с проекта, сохранённого Live 12.3, 2026-11-21)
+    out = f'MidiIn/Track.{plug_t.get("Id")}/DeviceOut.{plugin.get("Id")}.-1'
+    set_routing(rec_t, 'MidiInputRouting', out, name, PLUGIN_NAME)
+    set_arm_monitor(rec_t, True, 1)                           # Arm + Auto: пишет и звучит
+    check_as_live_reads(lane, plug_t, plugin)
+    return [plug_t, rec_t]
+
+
+def check_as_live_reads(lane, plug_t, plugin):
+    """Ленты пары так, как их прочтёт Live, == ленты модели (S.Lane.lanes). Мини-хост подаёт параметры событиями и
+    этого не видит; правила Live — из прогона этапа 25: (1) лента, где значение ни разу не меняется, не действует;
+    (2) Manual в плагин не передаётся — плагин стартует со своего значения по умолчанию, и Live шлёт значение ленты,
+    только когда оно отличается от Manual. Поэтому Manual = значение по умолчанию, а у каждой ленты есть ступень."""
+    envs = {e.find('EnvelopeTarget/PointeeId').get('Value'): [(float(x.get('Time')), float(x.get('Value')))
+                                                               for x in e.iter('FloatEvent')]
+            for e in plug_t.find('AutomationEnvelopes/Envelopes')}
+    bad = []
+    for slot in plugin.find('ParameterList'):
+        pid = int(slot.find('ParameterId').get('Value'))
+        if pid not in S.PARAMS: continue
+        dflt = S.normalized(pid, S.PARAMS[pid][3])
+        if abs(float(slot.find('ParameterValue/Manual').get('Value')) - dflt) > 1e-9:
+            bad.append(f'{S.PARAMS[pid][0]}: Manual не равен значению по умолчанию')
+        ev = envs.get(slot.find('ParameterValue/AutomationTarget').get('Id'), [])
+        if len({v for _, v in ev}) <= 1: ev = []                  # (1): постоянная лента не действует
+        pts = lane.lanes.get(pid, [])
+        for t in sorted({S.F(0)} | {t for t, _ in pts} | {S.bar(lb) for _, _, lb in lane.pieces}):
+            want = S.normalized(pid, S.PARAMS[pid][3])
+            for pt, pv in pts:
+                if pt <= t: want = S.normalized(pid, pv)
+            got = dflt
+            for et, ev_ in ev:
+                if et <= float(t) + 1e-9: got = ev_
+            if abs(got - want) > 1e-9:
+                bad.append(f'{S.PARAMS[pid][0]} на доле {float(t):g}: Live прочтёт {got:g}, модель ждёт {want:g}')
+                break
+    if bad:
+        sys.exit(f'пара «{lane.name}»: ленты в наборе расходятся с моделью:\n  ' + '\n  '.join(bad))
+
+
+# ---------- СЦЕНАРИИ (tools/live_scenario.py), этап 25: пары дорожек ----------
+_bad = S.layout_errors()
+if _bad:
+    sys.exit('раскладка LAYOUT в tools/live_scenario.py:\n  ' + '\n  '.join(_bad))
+pairs = []
+for i, lane in enumerate(S.lanes()):
+    pairs += make_pair(lane, (13, 26, 2, 17)[i % 4])
+
+# Темп: карта набора — куски темповой пары на своих местах, вне их 70 BPM (S.PROJECT_TEMPO)
 main = ls.find('MainTrack')
 for c in list(main.find('AutomationEnvelopes/Envelopes')): main.find('AutomationEnvelopes/Envelopes').remove(c)
 tempo = main.find('DeviceChain/Mixer/Tempo')
 tempo.find('Manual').set('Value', str(S.TEMPO))
-automate_points(main, tempo.find('AutomationTarget').get('Id'), S.TEMPO_POINTS)
+automate_points(main, tempo.find('AutomationTarget').get('Id'), S.PROJECT_TEMPO)
 
-# Луп-скобка (этап 2): включена; Play с такта 1 доходит до её конца и дальше крутит её
+# Луп-скобка этапа 2 (такты 45-48) — на месте своего куска, выключена: иначе Play с такта 1 закрутит весь набор.
+# Проверка лупа — отдельный прогон probe --loop (КАК ПОЛЬЗОВАТЬСЯ.txt).
+LOOP = S.project_loop()
 tr = ls.find('Transport')
-tr.find('LoopOn').set('Value', 'true')
-tr.find('LoopStart').set('Value', repr(float(S.LOOP[0])))
-tr.find('LoopLength').set('Value', repr(float(S.LOOP[1] - S.LOOP[0])))
+tr.find('LoopOn').set('Value', 'false')
+tr.find('LoopStart').set('Value', repr(float(LOOP[0])))
+tr.find('LoopLength').set('Value', repr(float(LOOP[1] - LOOP[0])))
 tr.find('CurrentTime').set('Value', '0')
 
 # Локаторы и сцены демо не нужны
@@ -372,7 +416,7 @@ for sc in ls.find('Scenes'):
     sc.find('Name').set('Value', '')
 
 for t in all_tracks: tracks.remove(t)
-for t in [plug_t, synth_t, rec_t] + returns: tracks.append(t)
+for t in pairs + returns: tracks.append(t)
 ls.find('NextPointeeId').set('Value', str(next_ptr))
 
 # Папка «Ableton Project Info» делает каталог проектом Live: без неё Live при сохранении создаёт вложенный проект
@@ -380,14 +424,28 @@ os.makedirs(os.path.join(OUT_DIR, 'Ableton Project Info'), exist_ok=True)
 with gzip.open(OUT, 'wb') as f:
     f.write(ET.tostring(root, encoding='UTF-8', xml_declaration=True))
 
+_TABLE = '\n'.join(f'  {f"{a}-{b}" if a != b else a:>9}  ->  «{PLUGIN_NAME} {S.pair_name(p)}», такты дорожки {lb}-{lb + b - a}'
+                   for p, a, b, lb in sorted(S.pieces(), key=lambda x: x[1]))
+_LOOP = S.project_loop()
+_LOOP_BARS = f'{int(_LOOP[0] // 4) + 1}-{int(_LOOP[1] // 4)}'
 GUIDE_RU = f'''Единственный тестовый проект для проверки STRUM в Live 12. Генерируется tools/make_live_test.py
 (не править руками: при обновлении файл перезаписывается — сначала закрой его в Live).
 
-Схема:
-  «{PLUGIN_NAME}»   плагин как инструмент без звука; на ней клипы-сценарии. Arm выключен, чтобы запись
+Схема (этап 25): {len(S.LAYOUT)} пар дорожек, все играют одновременно с такта 1 — весь набор {S.project_bars()} тактов,
+около {S.seconds_at(S.bar(S.project_bars() + 1), S.PROJECT_TEMPO) / 60:.0f} минут. Каждая пара играет свои куски сценария:
+  «{PLUGIN_NAME} …»         плагин как инструмент без звука; на ней клипы-сценарии и ленты STRUM. Arm выключен, чтобы запись
                     не стёрла клипы; поиграть с клавиатуры — включить Arm на ней.
-  «Звук (Drift)»    MIDI From = «{PLUGIN_NAME}» / «{PLUGIN_NAME}», Monitor = In: слушаем выход плагина.
-  «Запись выхода»   тот же MIDI From, без инструмента, Arm включён: сюда пишется всё, что выдал плагин.
+  «Запись …»        MIDI From = своя «{PLUGIN_NAME} …», Drift, Arm включён: сюда пишется выход плагина, и его слышно.
+                    Послушать одну пару — Solo на её «Запись …».
+В имени пары — исходные номера тактов её кусков. Номера тактов ниже и в чек-листах docs/owner-check-N.md — исходные:
+такт 162 лежит на паре, в имени которой есть 162-…; имя клипа начинается с исходных тактов. Где лежит такт:
+
+     такты  ->  пара, такты дорожки
+{_TABLE}
+
+То же в консоли: python tools/live_scenario.py --where 162 (такт дорожки = исходный такт − начало куска + его такт
+дорожки). Темп общий на набор: 70 BPM, кроме кусков темповой пары «{PLUGIN_NAME} {S.pair_name(S.TEMPO_PAIR)}» —
+там темп свой, как в сценарии (лента темпа на Main); остальные куски стоят там, где темп 70.
 
 Перед первым открытием: Preferences → Plug-Ins → «Use VST3 Plug-In System Folders» вкл., Rescan.
 
@@ -396,10 +454,9 @@ GUIDE_RU = f'''Единственный тестовый проект для п�
 Панель устройства STRUM (стрелка в заголовке устройства) сразу показывает 17 параметров, без Configure:
 Strum Division, Release Stops, Chord Window, Gate, Chord Change, Slot, Swing, Hum T, Hum V, Follow, Start,
 Chord Mode, Chord Type, Key, Scale, Voice, Voice Input.
-Ленты автоматизации STRUM на дорожке 1: Strum Division, Release Stops, Gate, Chord Change, Slot, Swing, Hum T,
-Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Лента темпа — на Main.
+Ленты автоматизации STRUM — на дорожке «{PLUGIN_NAME} …» своей пары. Лента темпа — на Main.
 
-Таймлайн (Arrangement, Tab), Play с 1-го такта. Этап 1, такты 1-24, темп 70:
+Что в тактах (исходные номера). Этап 1, такты 1-24, темп 70:
   такты 1-2    аккорд из 5 нот на такт, 1/2: вниз 1.1, вверх 1.2, вниз 1.3, вверх 1.4; на 2.1 повтора нет
   такты 3-4    5 нот -> 1 нота -> 5 нот легато, 1/4: каждый удар — ровно свои ноты, без задержки
   такт 5       аккорд длиной 3/128, Release Stops вкл: только первые 3 струны, удара вверх нет
@@ -419,10 +476,10 @@ Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Л
   такт 37      тишина
   такты 38-41  5 нот, 1/8T, Gate 0.5; темп ступенями 140 -> 100 -> 75 -> 133
   такты 42-44  тишина; с 43.1 темп 120
-  такты 45-48  ЛУП-СКОБКА (включена): аккорд C (Gate 4 в такте 45), легато в G на 47.1, держится до стыка лупа;
+  такты 45-48  ЛУП-СКОБКА (стоит на них, выключена; см. проверку лупа внизу): аккорд C (Gate 4 в такте 45), легато в G на 47.1, держится до стыка лупа;
                каждый круг звучит одинаково, на стыке круга нет лишних и пропавших ударов
 
-Этап 3, такты 49-60 (луп 45-48 выключить, иначе до них не дойти): новая кривая удара
+Этап 3, такты 49-60: новая кривая удара
 (с этапа 14 — доля шага: вниз 19 %, вверх 13 % окна удара), Chord Change
   такты 49-51  1, 3, 6 нот, 1/4, темп 70
   такт 53      смена аккорда «конец в начало» на месте удара вверх (53.2.5), Chord Change Restart:
@@ -482,7 +539,7 @@ Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Л
   такт 134       CC1 127 -> 0 плавно; педаль CC64 нажата на 134.1 вместе с ударом
   такт 135       педаль отпущена на 135.1; колесо плавно вверх до упора к 135.3, держится
   такт 136       колесо сброшено на 136.1; на 136.2.5 рывок вниз (полтона-тон), на 136.3.5 назад
-  В записи (дорожка «Запись выхода») — те же огибающие: Clip → Envelopes → MIDI Ctrl. Чек-лист — docs/owner-check-12.md.
+  В записи (дорожка «Запись …» той же пары) — те же огибающие: Clip → Envelopes → MIDI Ctrl. Чек-лист — docs/owner-check-12.md.
 Этап 14, такты 137-153: удар от темпа и шага. Аккорд из 6 нот, слот 1; темп меняется в тихих тактах.
   такты 138-140  120 BPM, Division 1/4 -> 1/8 -> 1/16 по такту: удар каждый раз та же доля шага, не «прилипает» к краю
   такты 142-143  70 BPM, 1/4: удар растянут (медленный бой)
@@ -542,9 +599,10 @@ Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Л
   Окно, кнопка «1 2 3»: крестик у струны, чей номер на этом аккорде ничего не задаёт.
   Чек-лист — docs/owner-check-24.md.
 Объективная проверка (главная): Claude делает её сам через ableton-probe (docs/LIVE_AUTOMATION.md). Руками:
-луп выключить, встать на такт 1, запись (F9), доиграть до такта 241, Stop, сохранить (Ctrl+S) и сказать
-Claude — он сверит записанные ноты со своей копией формул (python tools/check_live_recording.py).
-Проверка лупа этапа 2: луп включить обратно, запись с такта 1, дать лупу 45-48 прокрутиться 2 раза, Stop.
+встать на такт 1, запись (F9), доиграть до такта {S.project_bars() + 2} (все пары кончились), Stop, сохранить (Ctrl+S) и сказать
+Claude — он сверит запись каждой пары со своей копией формул (python tools/check_live_recording.py).
+Проверка лупа этапа 2: луп-скобка стоит на тактах дорожки {_LOOP_BARS} (исходные 45-48); включить луп, запись с такта
+{S.where(25, 25)[0][2]} (исходный 25), дать лупу прокрутиться 2 раза, Stop.
 Чек-листы: docs/owner-check-1.md (такты 1-24), docs/owner-check-2.md (25-48), docs/owner-check-3.md (49-60),
 docs/owner-check-4.md (61-76),
 docs/owner-check-5.md (77-92), docs/owner-check-6.md (93-104), docs/owner-check-7.md (105-116),
