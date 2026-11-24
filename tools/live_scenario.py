@@ -582,6 +582,8 @@ class Lane:
                 v0 = lane_value(pid, t0)
                 if v0 != (pts[-1][1] if pts else PARAMS[pid][3]): pts.append((t0 + d, v0))
                 pts += [(t + d, v) for t, v in LANES.get(pid, []) if t0 < t < t1]
+                v1 = lane_value(pid, t1)     # после куска — значение сценария: у ленты всегда есть ступень (Live
+                if pts and v1 != pts[-1][1]: pts.append((t1 + d, v1))   # не применяет ленту без смены значения)
             for cb, ctrl, cps in CC_ENVS:
                 if a <= cb <= b:
                     self.cc.setdefault(ctrl, []).extend((bar(cb) + F(t) + d, v) for t, v in cps)

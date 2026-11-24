@@ -329,11 +329,6 @@ def make_pair(lane, color):
         initial = S.PARAMS[pid][3]
         if pts and pts[0][0] == 0:                 # ступенька на самом такте 1 — это начальное значение
             initial, pts = pts[0][1], pts[1:]
-        # Лента из одного начального значения без ступеней Live не применяет — играет Manual (прогон этапа 25:
-        # пара 162-175 с Chord Mode TYPE с такта 1 звучала без генератора). Manual = начальное значение ленты.
-        for slot in plugin.find('ParameterList'):
-            if slot.find('ParameterId').get('Value') == str(pid):
-                slot.find('ParameterValue/Manual').set('Value', repr(S.normalized(pid, initial)))
         automate_steps(plug_t, targets[pid], S.normalized(pid, initial), [(float(t), S.normalized(pid, v)) for t, v in pts])
 
     rec_t = copy.deepcopy(drift_src); rec_t.set('Id', str(tid)); tid += 1
@@ -355,7 +350,40 @@ def make_pair(lane, color):
     out = f'MidiIn/Track.{plug_t.get("Id")}/DeviceOut.{plugin.get("Id")}.-1'
     set_routing(rec_t, 'MidiInputRouting', out, name, PLUGIN_NAME)
     set_arm_monitor(rec_t, True, 1)                           # Arm + Auto: пишет и звучит
+    check_as_live_reads(lane, plug_t, plugin)
     return [plug_t, rec_t]
+
+
+def check_as_live_reads(lane, plug_t, plugin):
+    """Ленты пары так, как их прочтёт Live, == ленты модели (S.Lane.lanes). Мини-хост подаёт параметры событиями и
+    этого не видит; правила Live — из прогона этапа 25: (1) лента, где значение ни разу не меняется, не действует;
+    (2) Manual в плагин не передаётся — плагин стартует со своего значения по умолчанию, и Live шлёт значение ленты,
+    только когда оно отличается от Manual. Поэтому Manual = значение по умолчанию, а у каждой ленты есть ступень."""
+    envs = {e.find('EnvelopeTarget/PointeeId').get('Value'): [(float(x.get('Time')), float(x.get('Value')))
+                                                               for x in e.iter('FloatEvent')]
+            for e in plug_t.find('AutomationEnvelopes/Envelopes')}
+    bad = []
+    for slot in plugin.find('ParameterList'):
+        pid = int(slot.find('ParameterId').get('Value'))
+        if pid not in S.PARAMS: continue
+        dflt = S.normalized(pid, S.PARAMS[pid][3])
+        if abs(float(slot.find('ParameterValue/Manual').get('Value')) - dflt) > 1e-9:
+            bad.append(f'{S.PARAMS[pid][0]}: Manual не равен значению по умолчанию')
+        ev = envs.get(slot.find('ParameterValue/AutomationTarget').get('Id'), [])
+        if len({v for _, v in ev}) <= 1: ev = []                  # (1): постоянная лента не действует
+        pts = lane.lanes.get(pid, [])
+        for t in sorted({S.F(0)} | {t for t, _ in pts} | {S.bar(lb) for _, _, lb in lane.pieces}):
+            want = S.normalized(pid, S.PARAMS[pid][3])
+            for pt, pv in pts:
+                if pt <= t: want = S.normalized(pid, pv)
+            got = dflt
+            for et, ev_ in ev:
+                if et <= float(t) + 1e-9: got = ev_
+            if abs(got - want) > 1e-9:
+                bad.append(f'{S.PARAMS[pid][0]} на доле {float(t):g}: Live прочтёт {got:g}, модель ждёт {want:g}')
+                break
+    if bad:
+        sys.exit(f'пара «{lane.name}»: ленты в наборе расходятся с моделью:\n  ' + '\n  '.join(bad))
 
 
 # ---------- СЦЕНАРИИ (tools/live_scenario.py), этап 25: пары дорожек ----------
