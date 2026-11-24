@@ -91,9 +91,9 @@ static double swing_shift(const strum *s, uint64_t no, double step)
 }
 
 /* Сетка транспорта (этап 21): при играющем транспорте точки сетки — кратные полупериода в позиции транспорта, от 0
- * песни. Позиция момента beat часов ядра — beat − (начало блока − позиция транспорта на начале блока). */
-static double song_of(const strum *s, double beat) { return beat - s->blk_beat + s->grid.song; }
-static double beat_of(const strum *s, double song) { return song - s->grid.song + s->blk_beat; }
+ * песни. Позиция момента beat часов ядра — beat − anchor (привязка: часы ядра − позиция транспорта). */
+static double song_of(const strum *s, double beat) { return beat - s->anchor; }
+static double beat_of(const strum *s, double song) { return song + s->anchor; }
 /* Ближайшая к моменту beat точка сетки транспорта с шагом step (ничья — поздняя), в часах ядра. */
 static double nearest_point(const strum *s, double beat, double step)
 {
@@ -105,24 +105,29 @@ static double nearest_point(const strum *s, double beat, double step)
 static void set_next(strum *s, double grid, uint64_t no, double step)
 {
     uint64_t par = no;
-    if (s->grid.ok) par = (uint64_t)llround(song_of(s, grid) / step);
+    if (s->anchor_ok) par = (uint64_t)llround(song_of(s, grid) / step);
     s->next_grid = grid;
     s->next_len = step;
     s->next_step = no;
     s->next_beat = grid + swing_shift(s, par, step);
 }
 
-/* Начало блока (этап 21): следующая точка сетки — на сетке транспорта. Пока транспорт идёт ровно, точка уже кратна
- * полупериоду и не двигается. После перескока, лупа, пуска транспорта она встаёт на ближайшую точку новой позиции,
- * но не раньше начала блока: рука не останавливается, бой садится на доли. Номер шага идёт дальше. */
-static void snap_next(strum *s)
+/* Начало блока (этап 21): привязка сетки к транспорту. Расхождение часов ядра и позиции меньше STRUM_JUMP_TOL —
+ * дрожание позиции Live на стыке блоков (часы его не принимают, clock.c): привязка и точки не двигаются. Больше —
+ * перескок (щелчок по таймлайну, луп, пуск с другого места) или пуск транспорта: привязка — новая, следующая точка
+ * встаёт на ближайшую точку новой позиции; позади начала блока больше чем на допуск — следующая за ней (меньше —
+ * играет сразу). Номер шага идёт дальше: рука не останавливается, бой садится на доли. */
+static void follow_transport(strum *s)
 {
-    if (!s->running || !s->grid.ok || !(s->next_len > 0)) return;
+    if (!s->grid.ok) { s->anchor_ok = false; return; }
+    double off = s->blk_beat - s->grid.song;
+    if (s->anchor_ok && fabs(off - s->anchor) < STRUM_JUMP_TOL) return;
+    s->anchor = off;
+    s->anchor_ok = true;
+    if (!s->running || !(s->next_len > 0)) return;
     double k = floor(song_of(s, s->next_grid) / s->next_len + 0.5 + 1e-9);
     set_next(s, beat_of(s, k * s->next_len), s->next_step, s->next_len);
-    /* после перескока точка позади: следующая. Несыгранный удар прошлого блока бывает раньше начала этого меньше
-     * чем на сэмпл (sample_of округляет вверх) — он остаётся. */
-    while (s->next_beat < s->blk_beat - 1.0 / s->blk_spb) {
+    while (s->next_beat < s->blk_beat - STRUM_JUMP_TOL) {
         k += 1;
         set_next(s, beat_of(s, k * s->next_len), s->next_step, s->next_len);
     }
@@ -151,7 +156,7 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     const strum_step *sp = step_at(s, no);
     double step = step_now(s);
     double next = grid + step;
-    if (s->grid.ok) next = nearest_point(s, next, step);   /* ближайшая точка транспорта (этап 21) */
+    if (s->anchor_ok) next = nearest_point(s, next, step);   /* ближайшая точка транспорта (этап 21) */
     uint64_t adv = 1;
     while (next <= beat) { next += step; ++adv; }       /* окно аккорда длиннее полупериода: пропущенные шаги */
     s->running = true;
@@ -403,7 +408,7 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
     s->blk_beat = start_beat; s->blk_spb = samples_per_beat; s->blk_frames = frames ? frames : 1;
     if (tempo > 1.0) s->tempo = tempo;
     s->blk_sample = s->samples;
-    snap_next(s);                                       /* сетка — по транспорту этого блока (этап 21) */
+    follow_transport(s);                                /* привязка сетки к транспорту (этап 21) */
     if (s->kill_sounding) {
         voices_all_off(&s->voices, start_beat, emit, s);
         s->kill_sounding = false;

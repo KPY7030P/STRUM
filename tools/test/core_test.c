@@ -695,6 +695,7 @@ typedef struct {
     long long total;
     const int *blocks; int nblocks;
     int start;                      /* Start (этап 6) */
+    int jitter;                     /* позиция блока ± столько сэмплов (как Live на стыке блоков, этап 21) */
 } hostsc;
 
 static double tempo_of(const hostsc *h, double b)
@@ -763,7 +764,12 @@ static void run_host(const hostsc *h, const hev *e, int ne, int division)
         double tempo = tempo_of(h, h_pos[at]);
         if (was_playing && !playing) strum_forget(&st);
         was_playing = playing;
-        double start = clock_block(&ck, (uint32_t)frames, tempo, playing, h_pos[at], floor(h_pos[at] / 4) * 4, 4);
+        double pos = h_pos[at];
+        if (h->jitter) {                                /* дрожание позиции: ровно ± jitter сэмплов, по кругу */
+            static const int k_j[] = { 1, -1, 0, 1, 1, -1, -1, 0 };
+            pos += k_j[b % 8] * h->jitter * tempo / 60.0 / SR;
+        }
+        double start = clock_block(&ck, (uint32_t)frames, tempo, playing, pos, floor(pos / 4) * 4, 4);
         st.grid = clock_grid(&ck);
         int nin = 0;
         while (ei < ne && e[ei].t < at + frames) {
@@ -2439,8 +2445,29 @@ static void test39(void)
     run_host(&h, e, ne, 3);
     grid_check("сц.39 1/8 swing 50, перескок", 0, 8 * 24000, 0.25, 50);
 
+    /* дрожание позиции ±5 сэмплов на стыке блоков: ни одного пропуска, удары ровно через шаг (дрожание — не перескок:
+     * привязка сетки не двигается; взята она с первого блока, поэтому вся сетка может стоять на дрожание раньше/позже) */
+    for (int bl = 0; bl < 2; ++bl) {
+        memset(&h, 0, sizeof h); h.stop_from = h.stop_to = -1; h.jump_at = -1; h.jitter = 5;
+        h.seg = t120; h.nseg = 1; h.blocks = bl ? bvar : b256; h.nblocks = bl ? 6 : 1;
+        h.total = 40 * 24000 + 48000; host_build(&h);
+        ne = chord_hev(e, 0, 40 * 24000 + 5000);
+        run_host(&h, e, ne, 2);
+        ns = strokes(t, dir, 512); bad = 0;
+        for (int q = 0; q < ns; ++q)
+            if ((q > 0 && llabs(t[q] - t[1] - (q - 1) * 12000) > 1) || llabs(t[q] - q * 12000) > 6 ||
+                dir[q] != (q % 2 ? STRUM_UP : STRUM_DOWN))
+                if (bad++ < 5) printf("  сц.39 дрожание: удар %d в %lld, ждали %lld\n", q, t[q], q * 12000LL);
+        CHECK(ns == 81 && bad == 0, "сц.39 дрожание позиции ±5 сэмплов (%s): ударов %d из 81, не на месте %d",
+              bl ? "разные блоки" : "256", ns, bad);
+        check_pairs("сц.39 дрожание");
+    }
+
     /* 1/4T (шаг 1/3 доли), перескок мимо сетки */
-    h.jump_to = 5.05; host_build(&h);
+    memset(&h, 0, sizeof h); h.stop_from = h.stop_to = -1;
+    h.seg = t120; h.nseg = 1; h.blocks = bvar; h.nblocks = 6;
+    h.jump_at = (long long)(2.6 * 24000); h.jump_to = 5.05;
+    h.total = 8 * 24000 + 48000; host_build(&h);
     ne = chord_hev(e, 0, 8 * 24000);
     run_host(&h, e, ne, 5);
     grid_check("сц.39 1/4T, перескок", 0, 8 * 24000, 1 / 3.0, 0);
