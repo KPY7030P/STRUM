@@ -679,10 +679,11 @@ static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt,
 static int legato_end_px(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int j, int n, double off)
 {
     const strum_step *sp = &pt->step[j];
-    int str[6], grp[6], np = 0; double o[6], po[6], pe[6], nl; float vel[6];
+    int str[6], grp[6], np = 0, src[6]; double o[6], po[6], pe[6], nl; float vel[6]; uint8_t no[6];
     int m = lane_stroke(g, lg, sp, j, n, str, o, vel, &nl);   /* n — как у нот шага (этап 22) */
+    strum_ord_map(sp->ord, n, no, src);                       /* группа — номер ноты на этом аккорде (этап 24) */
     for (int k = 0; k < m; ++k)
-        if (vel[k] > 0) { grp[np] = sp->pick ? sp->ord[str[k]] : k; po[np++] = o[k]; }
+        if (vel[k] > 0) { grp[np] = sp->pick ? no[str[k]] : k; po[np++] = o[k]; }
     strum_legato_ends(np, po, grp, 0, pe);
     for (int k = 0; k < np; ++k)
         if (po[k] == off && !isinf(pe[k])) return lg->xs[j] + 2 + (int)lround(pe[k] * lg->u);
@@ -692,9 +693,18 @@ static int legato_end_px(strum_gui *g, const lanegeo *lg, const strum_pattern *p
     for (int k = 0; k < m; ++k) if (vel[k] > 0 && o[k] < first) first = o[k];
     return isinf(first) ? lg->xs[j + 1] : lg->xs[j + 1] + 2 + (int)lround(first * lg->u);
 }
-/* Этап 22: строка без ноты в играющем аккорде — её ноты рисуются крестиком. Пока ударов не было (n = 0), лента —
- * образец из 6 струн, все строки обычные. */
-static bool row_dim(const livestate *lv, int i) { return lv->n > 0 && i >= lv->n; }
+/* Режим порядка: номер струны i шага sp ничего не задаёт на играющем аккорде — крестик. Этап 22: пока ударов не было
+ * (n = 0), лента — образец из 6 струн, все строки обычные. Этап 24: на аккорде меньше 6 нот — по strum_ord_map, как
+ * в ядре (струна без своей ноты или с большим номером, чем у соседки на той же ноте). */
+static bool row_dim(const livestate *lv, const strum_step *sp, int i)
+{
+    if (lv->n <= 0 || lv->n >= STRUM_CHORD_NOTES) return false;
+    uint8_t o[STRUM_CHORD_NOTES], no[STRUM_CHORD_NOTES]; int src[STRUM_CHORD_NOTES];
+    for (int k = 0; k < STRUM_CHORD_NOTES; ++k) o[k] = (uint8_t)ord_of(sp, k);
+    strum_ord_map(o, lv->n, no, src);
+    for (int k = 0; k < lv->n; ++k) if (src[k] == i) return false;
+    return true;
+}
 /* Неиграющая нота (владелец 2026-11-24, по кадру окошек порядка): крестик на квадратике фона, без рамки. */
 static void dead_mark(int cx, int y) { fill(cx - 5, y - 5, 11, 11, C_CELL); cross(cx, y, 2, C_DIM); }
 
@@ -732,10 +742,10 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
                 bool dr = g->drag.on && g->drag.el.kind == E_ORD && g->drag.el.i == j && g->drag.el.r.id == i;
                 bool h = !g->drag.on && g->hover.kind == E_ORD && g->hover.i == j && g->hover.r.id == i;
                 /* номер 0 и строка без ноты (этап 22) — крестик без рамки; под мышью и при протяжке — номер */
-                if (!dr && !h && (!v || row_dim(lv, i))) { dead_mark(cx, y); continue; }
+                if (!dr && !h && (!v || row_dim(lv, sp, i))) { dead_mark(cx, y); continue; }
                 fill(cx - 5, y - 5, 11, 11, dr ? C_EDIT : v ? C_CELL : j == sel ? C_SELBG : C_LANE);
                 if (dr || h) rim(cx - 5, y - 5, 11, 11, dr ? C_TEXT : C_RIM);
-                if (v) { char d[2] = { (char)('0' + v), 0 }; text(d, cx - 2, y - 3, dr ? C_TEXT : row_dim(lv, i) ? C_DIM : j == sel ? dc[HI] : dc[MID], 1); }
+                if (v) { char d[2] = { (char)('0' + v), 0 }; text(d, cx - 2, y - 3, dr ? C_TEXT : row_dim(lv, sp, i) ? C_DIM : j == sel ? dc[HI] : dc[MID], 1); }
                 else cross(cx, y, 2, C_DIM);
             }
         }
@@ -793,9 +803,11 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
         for (int i = 0; i < nj; ++i) if (!(played >> i & 1)) cross(lg->xs[j] + 3, row_y(i), 2, C_LABEL);
         if (!sp->pick) continue;
         int cend = head_x1(lg, j, len);
+        uint8_t no[STRUM_CHORD_NOTES]; int src[STRUM_CHORD_NOTES];   /* этап 24: номер струны, что задаёт ноту */
+        strum_ord_map(sp->ord, nj, no, src);
         for (int k = 0; k < m; ++k) {
             int px = lg->xs[j] + 2 + (int)lround(off[k] * lg->u), y = row_y(str[k]);
-            char d[2] = { (char)('0' + sp->ord[str[k]]), 0 };
+            char d[2] = { (char)('0' + (src[str[k]] >= 0 ? sp->ord[src[str[k]]] : 0)), 0 };
             text(d, px + 9 > cend ? px - 6 : px + 4, y - 9, j == sel ? C_TEXT : C_LABEL, 1);
         }
     }

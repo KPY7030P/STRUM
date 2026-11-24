@@ -1060,10 +1060,13 @@ static void t_dim_rows(inst *y)
             CHECK(g_bank.slot[sl].step[0].st.end != e0, "END правится на строке без ноты: %.1f -> %.1f", e0, g_bank.slot[sl].step[0].st.end);
             at_now(y, (double)t + 9000);
             CHECK(row_has(y, 5, X) && !row_has(y, 5, full[0]), "отпустили — снова крестик");
-            /* режим «1 2 3»: на строках 5-6 крестики вместо номеров, на 1-4 — номера */
+            /* режим «1 2 3», этап 24: на 4 нотах струны 1-3 снизу и 4-6 — нижние и верхние ноты, две струны на одной
+             * ноте — крестик у большего номера. Вниз 1…6: крестики на строках 4, 5; вверх 6…1: на 2, 3. Строки 1 и 6
+             * задают ноту в обоих шагах. */
             click(y, 25, 32, 0);
             at_now(y, (double)t + 9000);
-            CHECK(row_has(y, 5, X) && row_has(y, 4, X) && !row_has(y, 3, X), "порядок: крестики на строках без ноты");
+            CHECK(!row_has(y, 0, X) && row_has(y, 1, X) && row_has(y, 2, X) && row_has(y, 3, X) && row_has(y, 4, X) &&
+                  !row_has(y, 5, X), "порядок: крестики у струн, чей номер ноту не задаёт");
             save_bmp("window-dim-4notes-order");
             click(y, 25, 32, 0);
         }
@@ -1094,6 +1097,61 @@ static void t_dim_rows(inst *y)
     for (int i = 0; i < 3; ++i) push_note(false, 0, C3[i]);
     live_block(y, 256);
     live_until(y, g_core + 24000);
+}
+
+/* Этап 24: шаг с номерами (pick 1, «вниз по верхним 3»: 0 0 0 1 2 3) на аккорде меньше 6 нот не молчит — верхние
+ * струны ложатся на верхние ноты; лента и режим «1 2 3» показывают то же, что играет ядро. */
+static void t_small_chords(inst *y)
+{
+    printf("22. номера порядка на аккорде меньше 6 нот (этап 24)\n");
+    static const int C3[3] = { 48, 52, 55 }, C4[4] = { 48, 52, 55, 60 };
+    const int *ch[2] = { C3, C4 }, cn[2] = { 3, 4 };
+    const uint32_t BAR = 0xF0A040, X = 0x5C554D, NOT = 0x9A9086;
+    read_state(y);
+    int sl = (int)g_pv.v[STRUM_I_SLOT];
+    strum_step *sp = &g_bank.slot[sl].step[0];
+    sp->type = STRUM_STEP_D; sp->str = STRUM_STR_HIGH; sp->pick = 1;
+    static const uint8_t o[6] = { 0, 0, 0, 1, 2, 3 };
+    memcpy(sp->ord, o, 6);
+    g_slen = strum_state_save_view(&g_pv, &g_bank, &g_view, g_sbuf, sizeof g_sbuf);
+    CHECK(load_state(y), "этап 24: состояние загружено");
+    for (int c = 0; c < 2; ++c) {
+        int n = cn[c];
+        for (int i = 0; i < n; ++i) push_note(true, 0, ch[c][i]);
+        long long t = g_core;
+        g_nons = 0;
+        live_until(y, t + 24000);
+        unsigned keys = 0;                              /* ноты первого удара (до 9000: второй ещё не начался) */
+        for (int i = 0; i < g_nons; ++i)
+            if (g_ons[i].t < t + 9000) for (int k = 0; k < n; ++k) if (g_ons[i].key == ch[c][k]) keys |= 1u << k;
+        unsigned want = n == 3 ? 7u : 14u;              /* трезвучие — все 3; 4 ноты — верхние 3 */
+        CHECK(keys == want, "%d нот: играют верхние 3 (ноты %x, ждали %x)", n, keys, want);
+        at_now(y, (double)t + 9000);
+        int bad = 0;
+        for (int r = 0; r < 6; ++r) {
+            bool bar = area_has(y, 52, lane_row_y(r) - 8, 202, 17, BAR);
+            bool nx = area_has(y, 52, lane_row_y(r) - 8, 202, 17, NOT);
+            bool dx = area_has(y, 52, lane_row_y(r) - 8, 202, 17, X);
+            bool play = want >> r & 1;
+            bool ok = play ? bar && !nx && !dx : r < n ? !bar && nx : !bar && dx;
+            if (!ok) { printf("    %d нот: строка %d — столбик %d, «не играет» %d, крестик %d\n", n, r + 1, bar, nx, dx); bad++; }
+        }
+        CHECK(bad == 0, "%d нот: лента = ядро", n);
+        char nm[32]; snprintf(nm, sizeof nm, "window-small-%dnotes", n); save_bmp(nm);
+        click(y, 25, 32, 0);                            /* режим «1 2 3»: номера 1 2 3 на верхних струнах задают ноты */
+        at_now(y, (double)t + 9000);
+        bad = 0;
+        for (int r = 0; r < 6; ++r) {
+            bool dx = area_has(y, 52, lane_row_y(r) - 8, 202, 17, X);
+            if (dx != (r < 3)) { printf("    %d нот, порядок: строка %d крестик %d\n", n, r + 1, dx); bad++; }
+        }
+        CHECK(bad == 0, "%d нот, порядок: крестики только у номера 0", n);
+        snprintf(nm, sizeof nm, "window-small-%dnotes-order", n); save_bmp(nm);
+        click(y, 25, 32, 0);
+        for (int i = 0; i < n; ++i) push_note(false, 0, ch[c][i]);
+        live_block(y, 256);
+        live_until(y, g_core + 24000);
+    }
 }
 
 static void t_live(void)
@@ -1176,6 +1234,7 @@ static void t_live(void)
     for (int i = 0; i < 5; ++i) push_note(false, 0, C5[i]);
     live_block(&y, 256);
     t_dim_rows(&y);
+    t_small_chords(&y);
     g_tempo = 120;
     close_inst(&y);
 }

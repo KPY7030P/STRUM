@@ -207,9 +207,11 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     bool leg = param(s, STRUM_I_LEGATO) >= 0.5 && sp->type != STRUM_STEP_X;
     double lend[STRUM_CHORD_NOTES];
     if (leg) {
-        int grp[STRUM_CHORD_NOTES], np = 0; double po[STRUM_CHORD_NOTES];
+        int grp[STRUM_CHORD_NOTES], np = 0, src[STRUM_CHORD_NOTES]; double po[STRUM_CHORD_NOTES];
+        uint8_t no[STRUM_CHORD_NOTES];
+        strum_ord_map(sp->ord, n, no, src);             /* группа — номер ноты на этом аккорде (этап 24) */
         for (int k = 0; k < m; ++k)
-            if (vel[k] > 0) { grp[np] = sp->pick ? sp->ord[str[k]] : k; po[np++] = off[k]; }
+            if (vel[k] > 0) { grp[np] = sp->pick ? no[str[k]] : k; po[np++] = off[k]; }
         double pe[STRUM_CHORD_NOTES] = { 0 };
         strum_legato_ends(np, po, grp, 2.0 / s->blk_spb, pe);
         for (int k = 0, q = 0; k < m; ++k) if (vel[k] > 0) lend[k] = pe[q++];
@@ -241,11 +243,10 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     }
 }
 
-void strum_ord_map(const uint8_t ord[STRUM_CHORD_NOTES], int n, uint8_t note[STRUM_CHORD_NOTES], bool live[STRUM_CHORD_NOTES])
+void strum_ord_map(const uint8_t ord[STRUM_CHORD_NOTES], int n, uint8_t note[STRUM_CHORD_NOTES], int win[STRUM_CHORD_NOTES])
 {
     if (n > STRUM_CHORD_NOTES) n = STRUM_CHORD_NOTES;
-    int win[STRUM_CHORD_NOTES];
-    for (int i = 0; i < STRUM_CHORD_NOTES; ++i) { win[i] = -1; note[i] = 0; live[i] = false; }
+    for (int i = 0; i < STRUM_CHORD_NOTES; ++i) { win[i] = -1; note[i] = 0; }
     for (int s = 0; s < STRUM_CHORD_NOTES; ++s) {
         int i = s < 3 ? (s < n - 1 ? s : n - 1) : (s - (STRUM_CHORD_NOTES - n) > 0 ? s - (STRUM_CHORD_NOTES - n) : 0);
         if (i < 0 || !ord[s] || ord[s] > STRUM_ORD_MAX) continue;
@@ -253,7 +254,7 @@ void strum_ord_map(const uint8_t ord[STRUM_CHORD_NOTES], int n, uint8_t note[STR
     }
     bool on[STRUM_ORD_MAX + 1] = { false }, got[STRUM_ORD_MAX + 1] = { false };
     for (int s = 0; s < STRUM_CHORD_NOTES; ++s) if (ord[s] <= STRUM_ORD_MAX) on[ord[s]] = true;
-    for (int i = 0; i < n; ++i) if (win[i] >= 0) { got[ord[win[i]]] = true; live[win[i]] = true; }
+    for (int i = 0; i < n; ++i) if (win[i] >= 0) got[ord[win[i]]] = true;
     for (int i = 0; i < n; ++i) {
         if (win[i] < 0) continue;
         int r = ord[win[i]], c = r;
@@ -276,8 +277,8 @@ int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double w
         int m = 0, mn = 0, mx = 0;
         float in_vel[STRUM_CHORD_NOTES];
         double x[STRUM_CHORD_NOTES];
-        uint8_t no[STRUM_CHORD_NOTES]; bool live[STRUM_CHORD_NOTES];
-        strum_ord_map(sp->ord, n, no, live);
+        uint8_t no[STRUM_CHORD_NOTES]; int src[STRUM_CHORD_NOTES];
+        strum_ord_map(sp->ord, n, no, src);
         for (int r = 1; r <= STRUM_ORD_MAX; ++r)
             for (int q = 0; q < n; ++q) {
                 int i = sp->type == STRUM_STEP_U ? n - 1 - q : q;

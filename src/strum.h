@@ -130,9 +130,9 @@ double strum_swing_shift(double swing, uint64_t no, double step);
 /* Этап 24: номера 6 струн (ord) на аккорд из n нот. Нижние струны 0-2 — на нижние ноты (min(s, n−1)), верхние 3-5 —
  * на верхние (max(s − (6 − n), 0)); нота берёт меньший ненулевой номер своих струн. Номер, который стоит на струне, но
  * не достался ни одной ноте, выпадает: номера выше него сдвигаются вниз (пауза пользователя — номер, которого нет ни на
- * одной струне, — остаётся). note[i] — номер ноты i после сдвига (0 — молчит); live[s] — номер струны s задаёт ноту.
- * При n ≥ 6 — как есть. */
-void strum_ord_map(const uint8_t ord[STRUM_CHORD_NOTES], int n, uint8_t note[STRUM_CHORD_NOTES], bool live[STRUM_CHORD_NOTES]);
+ * одной струне, — остаётся). note[i] — номер ноты i после сдвига (0 — молчит); src[i] — струна, чей номер задаёт ноту
+ * i (−1 — ничья). При n ≥ 6 — как есть. */
+void strum_ord_map(const uint8_t ord[STRUM_CHORD_NOTES], int n, uint8_t note[STRUM_CHORD_NOTES], int src[STRUM_CHORD_NOTES]);
 int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double window, double gate_beats,
                       const strum_feel *feel, const float held_vel[], int str[], double off[], float vel[], double *len);
 /* Legato (этап 23), одна формула на звук и ленту: конец ноты k из m — самый ранний момент ноты другой группы позже
