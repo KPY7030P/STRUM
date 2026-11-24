@@ -13,7 +13,10 @@
 START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»), swing, follow,
 Start (первый удар по сетке транспорта; этап 21 — и следующие: точки — кратные полупериода), генератор аккордов (Mode TYPE / SCALE, Voice GTR / PIANO,
 Voice Input), Thru (этап 15: ноты насквозь; вход и выход гасят звучащее, держимый аккорд — заново),
-12 струн (этап 19: копия +12 к струне, решается на старте удара; нет копии выше 127 и совпадающей с нотой аккорда).
+12 струн (этап 19: копия +12 к струне, решается на старте удара; нет копии выше 127 и совпадающей с нотой аккорда),
+Legato (этап 23: нота — до ближайшей ноты другой группы удара; группа — номер порядка, без номеров — своя у струны;
+хвост открыт и гаснет на первой ноте следующего удара, в начале паузы или там, где начался бы шаг после отпускания;
+удар Legato гасит всё звучащее на своей первой ноте, обычный — только открытый хвост; глушение — свои 35 мс).
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
 допуск — один блок Live (--block, сэмплов) на шестнадцатой со ступенью и на рампе.
@@ -189,7 +192,7 @@ def simulate(quant=None):
         chord = [k for k, _ in gen]
         in_vel = dict(gen)
         if not chord:
-            st['running'] = False; return
+            st['running'] = False; cap(t, False); return
         steps = S.slot_steps(int(params[14]))
         typ, sel, stk, od = steps[no % len(steps)]
         s = step(); n = len(chord)
@@ -203,7 +206,8 @@ def simulate(quant=None):
         # swing: нечётная точка сетки транспорта позже себя на Swing · полупериод / 3
         st['next'] = nxt + (F(params[15]) / 100 * s / 3 if k % 2 else 0)
         nxt = st['next']                            # предел разноса — от настоящего старта следующего удара
-        if typ == '-': return                       # пауза: удара нет, сетка идёт
+        if typ == '-':                              # пауза: удара нет, сетка идёт; хвост Legato — до её начала
+            cap(t, False); return
         xs = None
         if od is None:
             lo, hi = 0, n
@@ -211,11 +215,13 @@ def simulate(quant=None):
             if sel == 'H' and n > 3: lo = n - 3
             part = chord[lo:hi]
             play = part[::-1] if typ == 'U' else part
+            grp = list(range(len(play)))
         else:                   # этап 20: номера порядка — играют струны с номером > 0, по номеру; равные — вместе
             way = range(n - 1, -1, -1) if typ == 'U' else range(n)
             idx = [i for r in range(1, 7) for i in way if int(od[i]) == r]
             play = [chord[i] for i in idx]
             rs = [int(od[i]) for i in idx]
+            grp = rs
             mn, mx = (rs[0], rs[-1]) if rs else (1, 1)
             xs = [r - mn for r in rs] if typ == 'X' else [(r - mn) / (mx - mn) if mx > mn else 0.0 for r in rs]
         m = len(play)
@@ -228,12 +234,20 @@ def simulate(quant=None):
         ht = params[26] / 100.0 * S.WINDOW * float(nxt - t)    # ±Hum T в долях: % окна удара
         st['pend'] = []
         twelve = params[28] >= 0.5          # 12 струн: копия +12, если не выше 127 и такой ноты нет в аккорде
-        for key, (off, vel) in zip(play, lay):
+        leg = params[29] >= 0.5 and typ != 'X'
+        played = [(g, off) for g, (off, vel) in zip(grp, lay) if vel > 0]
+        for g, key, (off, vel) in zip(grp, play, lay):
             if vel <= 0: continue
             on = float(t) + off
             oct = key + 12 if twelve and key + 12 <= 127 and key + 12 not in chord else None
-            st['pend'].append((on, key, vel, on + gate, ht, params[17], oct))
+            if leg:                         # Legato: до ближайшей ноты другой группы позже; нет — хвост открыт
+                later = [o for q, o in played if q != g and o > off]
+                end = float(t) + min(later) if later else INF
+            else:
+                end = on + gate
+            st['pend'].append((on, key, vel, end, ht, params[17], oct))
         st['pend'].sort(key=lambda p: p[0])
+        cap(st['pend'][0][0] if st['pend'] else float(t), params[29] >= 0.5)
 
     def start_point(t):         # Start: ближайшая точка сетки от начала такта, опоздание прощается до 1/32
         g = S.START_GRID[int(params[19])]
@@ -241,9 +255,17 @@ def simulate(quant=None):
         late = t % g
         return t - late if late <= S.LATE_FORGIVE and late <= g - late else t - late + g
 
+    def cap(t, all_):           # Legato: note-off звучащих позже t — на t; all_ = False — только открытых хвостов
+        for key, i in sounding.items():
+            if (notes[i][3] > t) if all_ else (notes[i][3] == INF): notes[i][3] = t
+
     def stop_all():
         st['win'] = None; st['running'] = False
         if params[10] >= 0.5: st['pend'] = []
+        if st['next'] is not None:      # Legato: хвост гаснет там, где начался бы следующий шаг
+            nx = float(st['next'])
+            cap(nx, False)
+            st['pend'] = [p[:3] + ((max(nx, p[0]) if p[3] == INF else p[3]),) + p[4:] for p in st['pend']]
 
     def open_window(t):         # окно сбора аккорда от нажатия в t
         st['g0'] = start_point(t)

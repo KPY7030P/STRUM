@@ -102,9 +102,9 @@ typedef struct { cellref r; int x, y, w, h; bool off; const char *label; } cellb
 
 /* ---------- элементы под мышью ---------- */
 /* E_IO: 0 дискета, 1 папка; E_THRU — логотип; E_TWELVE — 6 / 12 струн; этап 20: E_ORDBTN — кнопка порядка (значок),
- * E_ORD — окошко номера: i — шаг, r.id — струна по высоте (r.ck CK_FIELD) */
+ * E_ORD — окошко номера: i — шаг, r.id — струна по высоте (r.ck CK_FIELD); этап 23: E_LEGATO — Legato (значок) */
 enum { E_NONE, E_DIV, E_REL, E_SLOT, E_STEP, E_LEN, E_LANE, E_TAB, E_CELL, E_ITEM, E_LENLBL, E_IO, E_THRU, E_TWELVE,
-       E_ORDBTN, E_ORD };
+       E_ORDBTN, E_ORD, E_LEGATO };
 typedef struct { int kind, i; cellref r; } elem;
 
 struct strum_gui {
@@ -327,6 +327,7 @@ static int layout_cells(strum_gui *g, cellbox *out)
                 if (ids[i] == ID_KEY || ids[i] == ID_SCALE) off = mode != 2;
                 if (ids[i] == ID_VOICE) off = mode == 0 && vin == 0;
             }
+            if (ids[i] == STRUM_P_GATE) off = P(g, STRUM_I_LEGATO) >= 0.5;   /* этап 23: Legato — длину задаёт следующая нота */
             out[n++] = (cellbox){ { CK_PARAM, (int)ids[i] }, 0, 0, 0, 0, off, NULL };
         }
     }
@@ -623,6 +624,7 @@ static int head_x1(const lanegeo *lg, int j, int len) { return j + 1 < len ? hea
 static int ord_cx(const lanegeo *lg, int j, int len) { return head_x0(lg, j) + (head_x1(lg, j, len) - head_x0(lg, j)) / 2; }
 #define ORD_BX 33        /* кнопка порядка: справа в углу, вплотную к шапке шагов; значок 1-2-3 лесенкой */
 #define ORD_BW 17
+#define LG_BY 35         /* этап 23 (art-director): Legato — под кнопкой порядка, та же колонка, 17×9 */
 
 static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel)
 {
@@ -649,14 +651,42 @@ static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt,
     if (oh && !g->order) rim(ORD_BX, HDY, ORD_BW, HDH, C_RIM);
     uint32_t oc = g->order ? C_BG : oh ? C_TEXT : C_LABEL;
     for (int r = 0; r < 7; ++r) for (int c = 0; k_ord_icon[r][c]; ++c) if (k_ord_icon[r][c] == '#') fill(ORD_BX + 3 + c, HDY + 1 + r, 1, 1, oc);
+    /* Legato (этап 23): три ноты лесенкой, каждая кончается там, где начинается следующая */
+    static const char *const k_leg_icon[5] = { "####.......", "...#.......", "...####....", "......#....", "......#####" };
+    bool lon = P(g, STRUM_I_LEGATO) >= 0.5, lh = hov(g, E_LEGATO, 0);
+    fill(ORD_BX, LG_BY, ORD_BW, HDH, lon ? C_TEXT : C_CELL);
+    if (lh && !lon) rim(ORD_BX, LG_BY, ORD_BW, HDH, C_RIM);
+    uint32_t lc = lon ? C_BG : lh ? C_TEXT : C_LABEL;
+    for (int r = 0; r < 5; ++r) for (int c = 0; k_leg_icon[r][c]; ++c) if (k_leg_icon[r][c] == '#') fill(ORD_BX + 3 + c, LG_BY + 2 + r, 1, 1, lc);
     snprintf(buf, sizeof buf, "%d", len);
     text_c(buf, 457, 22, 31, C_TEXT, 1);
     text("-", 458, 41, len <= 1 ? C_DIM : hov(g, E_LEN, -1) ? C_TEXT : C_LABEL, 1);
     text("+", 472, 41, len >= STRUM_STEPS ? C_DIM : hov(g, E_LEN, 1) ? C_TEXT : C_LABEL, 1);
 }
 
+/* Legato (этап 23): конец ноты off (доли от старта шага j) на ленте, px. Внутри удара — формула ядра
+ * (strum_legato_ends: до ближайшей ноты другой группы); хвост — до первой ноты следующего шага с нотами, у паузы
+ * и шага без струн — до его начала (ядро там закрывает хвост), после последнего шага — край ленты. */
+static int legato_end_px(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int j, double off)
+{
+    const strum_step *sp = &pt->step[j];
+    int str[6], grp[6], np = 0; double o[6], po[6], pe[6], nl; float vel[6];
+    int m = lane_stroke(g, lg, sp, j, str, o, vel, &nl);
+    for (int k = 0; k < m; ++k)
+        if (vel[k] > 0) { grp[np] = sp->pick ? sp->ord[str[k]] : k; po[np++] = o[k]; }
+    strum_legato_ends(np, po, grp, pe);
+    for (int k = 0; k < np; ++k)
+        if (po[k] == off && !isinf(pe[k])) return lg->xs[j] + 2 + (int)lround(pe[k] * lg->u);
+    if (j + 1 >= len) return LX + LW;
+    m = lane_stroke(g, lg, &pt->step[j + 1], j + 1, str, o, vel, &nl);
+    double first = INFINITY;
+    for (int k = 0; k < m; ++k) if (vel[k] > 0 && o[k] < first) first = o[k];
+    return isinf(first) ? lg->xs[j + 1] : lg->xs[j + 1] + 2 + (int)lround(first * lg->u);
+}
+
 static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, int len, int sel, const livestate *lv)
 {
+    bool legato = P(g, STRUM_I_LEGATO) >= 0.5;
     fill(LX, LY, LW, LH, C_LANE);
     fill(head_x0(lg, sel), LY, head_x1(lg, sel, len) - head_x0(lg, sel), LH, C_SELBG);   /* та же колонка, что в шапке */
     for (int j = 1; j < len; ++j) fill(LX + (int)lround(j * lg->sw), LY, 1, LH, C_LINE);
@@ -712,9 +742,9 @@ static void draw_lane(strum_gui *g, const lanegeo *lg, const strum_pattern *pt, 
             if (sp->type == STRUM_STEP_X) { if (vel[k] > 0) cross(px + 1, y, 3, cut ? dc[DK] : c); else rim(px, y - 1, 3, 3, C_RIM); continue; }
             if (vel[k] <= 0) { rim(px, y - 1, 3, 3, C_RIM); continue; }
             if (cut) continue;                                         /* отменённой ноте линии Gate нет */
-            int gx1 = px + (int)lround(nl * lg->u);
+            int gx1 = legato ? legato_end_px(g, lg, pt, len, j, off[k]) : px + (int)lround(nl * lg->u);
             if (gx1 > LX + LW) gx1 = LX + LW;
-            fill(px + 3, y + 3, gx1 - px - 3, 1, dc[DK]);              /* длина ноты (Gate) */
+            fill(px + 3, y + 3, gx1 - px - 3, 1, dc[DK]);              /* длина ноты: Gate или до следующей (Legato) */
         }
         for (int k = 0; k < m; ++k) {
             if (sp->type == STRUM_STEP_X || vel[k] <= 0) continue;
@@ -898,6 +928,7 @@ static elem hit(strum_gui *g, int x, int y)
     for (int i = 0; i < 2; ++i) if (in(x, y, IOX + 18 * i, 3, 16, 18)) { e.kind = E_IO; e.i = i; return e; }
     int len = pat_len(cur_pat(g));
     double sw = (double)LW / len;
+    if (in(x, y, 28, LG_BY - 1, LX - 28, HDH + 2)) { e.kind = E_LEGATO; return e; }   /* под кнопкой порядка */
     if (in(x, y, 28, HDY - 1, LX - 28, 21)) { e.kind = E_ORDBTN; return e; }
     if (g->order && in(x, y, LX, LY, LW, LH)) {         /* этап 20: окошко номера (±5 px) или колонка шага */
         int j = (int)floor((x - LX) / sw);
@@ -1021,6 +1052,10 @@ static void hint_of(strum_gui *g, char *buf, size_t cap)
     }
     case E_STEP:
         snprintf(buf, cap, "STEP %d %s. CLICK: SELECT, AGAIN: CHANGE TYPE", e->i + 1, k_dir_name[pt->step[e->i].type]);
+        break;
+    case E_LEGATO:
+        snprintf(buf, cap, "%s", P(g, STRUM_I_LEGATO) >= 0.5 ? "LEGATO: EACH NOTE LASTS UNTIL THE NEXT NOTE, GATE IS OFF. CLICK: GATE"
+                                                            : "GATE SETS NOTE LENGTH. CLICK: LEGATO - EACH NOTE LASTS UNTIL THE NEXT");
         break;
     case E_ORDBTN:
         snprintf(buf, cap, "%s", g->order ? "STRING ORDER: DRAG OR WHEEL A NUMBER, 0 - OFF. CLICK: DONE"
@@ -1396,6 +1431,7 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
         redraw(g);
         break;
     case E_ORDBTN: g->order = !g->order; redraw(g); break;
+    case E_LEGATO: edit_once(g, STRUM_I_LEGATO, P(g, STRUM_I_LEGATO) >= 0.5 ? 0 : 1); break;
     case E_ORD: {                                       /* этап 20: протяжка номера; двойной щелчок — по умолчанию */
         g->m.view->sel = e.i; g->m.view->tab = STRUM_TAB_STROKE;
         redraw(g);

@@ -57,6 +57,12 @@ void voices_off_key(strum_voices *vs, double beat, int ch, int key, strum_emit_f
     voices_off_at(vs, vs->idx[ch][key], beat, emit, ctx);
 }
 
+void voices_cap(strum_voices *vs, double t, bool all)
+{
+    for (int i = 0; i < vs->n; ++i)
+        if (all ? vs->v[i].off_beat > t : isinf(vs->v[i].off_beat)) vs->v[i].off_beat = t;
+}
+
 void voices_all_off(strum_voices *vs, double beat, strum_emit_fn emit, void *ctx)
 {
     while (vs->n > 0) voices_off_at(vs, vs->n - 1, beat, emit, ctx);

@@ -245,8 +245,8 @@ int main(int argc, char **argv)
     CHECK(pa && st && np, "нет params/state/note-ports");
     /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot; этап 5: 15-18 — Swing, Hum T, Hum V, Follow;
      * этап 6: 19 — Start; этап 7: 20-25 — генератор аккордов */
-    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28 };   /* 26 — Hum T, этап 14; 27 — Thru, этап 15; 28 — 12 Strings, этап 19 */
-    enum { NP = 19 };
+    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29 };   /* 26 — Hum T, этап 14; 27 — Thru, этап 15; 28 — 12 Strings, этап 19; 29 — Legato, этап 23 */
+    enum { NP = 20 };
     CHECK(pa->count(p) == NP, "параметров %u, ждали %d", pa->count(p), NP);
     for (uint32_t i = 0; i < pa->count(p) && i < NP; ++i) {
         clap_param_info_t inf; pa->get_info(p, i, &inf);
@@ -291,6 +291,33 @@ int main(int argc, char **argv)
     { clap_param_info_t inf; pa->get_info(p, 18, &inf);   /* этап 19: 12 Strings — вкл/выкл, автоматизируется */
       CHECK(inf.id == 28 && inf.min_value == 0 && inf.max_value == 1 && inf.default_value == 0 && (inf.flags & CLAP_PARAM_IS_STEPPED)
             && (inf.flags & CLAP_PARAM_IS_AUTOMATABLE) && !strcmp(inf.name, "12 Strings"), "12 Strings: id %u, флаги %x", inf.id, inf.flags); }
+    { clap_param_info_t inf; pa->get_info(p, 19, &inf);   /* этап 23: Legato — вкл/выкл, автоматизируется */
+      CHECK(inf.id == 29 && inf.min_value == 0 && inf.max_value == 1 && inf.default_value == 0 && (inf.flags & CLAP_PARAM_IS_STEPPED)
+            && (inf.flags & CLAP_PARAM_IS_AUTOMATABLE) && !strcmp(inf.name, "Legato"), "Legato: id %u, флаги %x", inf.id, inf.flags); }
+
+    /* этап 23: Legato через настоящий .clap (1/4, 120 BPM, GATE 4, заводской DU): каждая нота гаснет в сэмпл
+     * следующего note-on; последняя — в старте шага после отпускания (2.5) */
+    printf("Legato: нота до следующей ноты\n");
+    { sev el[16]; int n = 0;
+      el[n++] = (sev){ 0, 2, 12, 4 }; el[n++] = (sev){ 0, 2, 29, 1 };
+      n = chord(el, n, 0, 2.2, 0.8);
+      for (uint32_t bs = 64; bs <= 1024; bs *= 4) {
+          const clap_plugin_t *q = make();
+          run(q, 120, el, n, 4, bs);
+          kill(q);
+          check_pairs("Legato");
+          int bad = 0, ons = 0;
+          for (int i = 0; i < g_nrec; ++i) {
+              if (!g_rec[i].on) continue;
+              ons++;
+              long long off = -1, next = -1;
+              for (int j = i + 1; j < g_nrec; ++j) if (!g_rec[j].on && g_rec[j].key == g_rec[i].key) { off = g_rec[j].t; break; }
+              for (int j = 0; j < g_nrec; ++j) if (g_rec[j].on && g_rec[j].t > g_rec[i].t && (next < 0 || g_rec[j].t < next)) next = g_rec[j].t;
+              if (next < 0) next = b2s(120, 2.5);
+              if (llabs(off - next) > (next == b2s(120, 2.5) ? 1 : 0)) bad++;
+          }
+          CHECK(ons == 25 && bad == 0, "Legato, блок %u: нот %d, гаснут не на следующей %d", bs, ons, bad);
+      } }
 
     /* этап 15: Thru автоматизацией посреди аккорда (1/4, 120 BPM, Gate 4): вход на 1.1 доли — 5 нот как есть в этот
      * сэмпл, бой молчит; выход на 2.5 — сквозные гаснут, бой с 2.5 */
