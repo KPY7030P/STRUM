@@ -143,12 +143,12 @@ static int octave_copy(const strum_held held[], int n, int key)
     return up;
 }
 
-void strum_legato_ends(int m, const double off[], const int grp[], double end[])
+void strum_legato_ends(int m, const double off[], const int grp[], double eps, double end[])
 {
     for (int k = 0; k < m; ++k) {
         end[k] = INFINITY;
         for (int q = 0; q < m; ++q)
-            if (grp[q] != grp[k] && off[q] > off[k] && off[q] < end[k]) end[k] = off[q];
+            if (grp[q] != grp[k] && off[q] > off[k] && off[q] - off[k] >= eps && off[q] < end[k]) end[k] = off[q];
     }
 }
 
@@ -211,7 +211,7 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
         for (int k = 0; k < m; ++k)
             if (vel[k] > 0) { grp[np] = sp->pick ? sp->ord[str[k]] : k; po[np++] = off[k]; }
         double pe[STRUM_CHORD_NOTES] = { 0 };
-        strum_legato_ends(np, po, grp, pe);
+        strum_legato_ends(np, po, grp, 2.0 / s->blk_spb, pe);
         for (int k = 0, q = 0; k < m; ++k) if (vel[k] > 0) lend[k] = pe[q++];
     }
     for (int k = 0; k < m; ++k) {

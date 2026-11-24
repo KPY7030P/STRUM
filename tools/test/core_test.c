@@ -2472,9 +2472,9 @@ static void test39(void)
     run_host(&h, e, ne, 5);
     grid_check("сц.39 1/4T, перескок", 0, 8 * 24000, 1 / 3.0, 0);
 /* ---------- сц.40 Legato (этап 23) ---------- */
-static bool is_on_at(long long t)
+static bool is_on_at(long long t, int not_i)   /* note-on другой ноты в сэмпл t */
 {
-    for (int j = 0; j < g_nrec; ++j) if (g_rec[j].on && g_rec[j].t == t) return true;
+    for (int j = 0; j < g_nrec; ++j) if (j != not_i && g_rec[j].on && g_rec[j].t == t) return true;
     return false;
 }
 /* Линия Legato: каждая нота (кроме глушения — 35 мс, и копий 12 струн — их сверяет своя проверка) с note-on в [a, b)
@@ -2537,21 +2537,32 @@ static void test40(void)
     CHECK(all == 6, "сц.40: TIME 0 — все 6 вместе до паузы (%d)", all);
     CHECK(count_on(0, 5, 120) == 2 * (4 + 4 + 6 + 6), "сц.40: нот %d", count_on(0, 5, 120));
 
-    /* Разброс HUM T 20: пары целы, нулевых нот нет, каждая нота гаснет на какой-то ноте или на паузе */
+    /* Разброс HUM T 20, 40 зёрен: пары целы (нулевых нет), каждая нота гаснет на note-on другой ноты или на паузе */
     scen_param(&s, STRUM_P_HUM_T, 20);
     compare_blocks("сц.40 HUM T", &s);
-    run(&s);
-    check_pairs("сц.40 HUM T");
-    int lone = 0;
-    for (int i = 0; i < g_nrec; ++i) {
-        if (!g_rec[i].on) continue;
-        long long off = off_after(i);
-        if (off - g_rec[i].t > 1600 && off - g_rec[i].t < 1760) continue;   /* глушение, 35 мс */
-        if (llabs(off - smp(2.0)) <= 1 || llabs(off - smp(4.5)) <= 1 || is_on_at(off)) continue;
-        lone++;
+    int lone = 0, zero = 0;
+    for (uint32_t seed = 1; seed <= 40; ++seed) {
+        s.seed = seed;
+        run(&s);
+        check_pairs("сц.40 HUM T");
+        for (int i = 0; i < g_nrec; ++i) {
+            if (!g_rec[i].on) continue;
+            long long off = off_after(i);
+            zero += off == g_rec[i].t;
+            if (off - g_rec[i].t > 1600 && off - g_rec[i].t < 1760) continue;   /* глушение, 35 мс */
+            if (llabs(off - smp(2.0)) <= 1 || llabs(off - smp(4.5)) <= 1 || is_on_at(off, i)) continue;
+            lone++;
+        }
     }
-    CHECK(lone == 0, "сц.40 HUM T: ноты гаснут на следующей ноте (%d мимо)", lone);
+    CHECK(lone == 0 && zero == 0, "сц.40 HUM T: ноты гаснут на следующей ноте (%d мимо, нулевых %d)", lone, zero);
+    s.seed = 0;
     scen_param(&s, STRUM_P_HUM_T, 0);
+    /* ноты разных групп ближе eps (2 сэмпла) — один момент: нота не гаснет на соседке в тот же сэмпл */
+    {
+        double eps = 2.0 / 24000, o[3] = { 0, 0.5 * eps, 0.2 }, en[3]; int gr[3] = { 1, 2, 3 };
+        strum_legato_ends(3, o, gr, eps, en);
+        CHECK(en[0] == 0.2 && en[1] == 0.2 && isinf(en[2]), "сц.40: ноты ближе 2 сэмплов — один момент (%g %g %g)", en[0], en[1], en[2]);
+    }
 
     /* 12 струн: копия гаснет вместе со своей струной */
     scen_param(&s, STRUM_P_TWELVE, 1);

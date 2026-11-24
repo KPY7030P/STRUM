@@ -674,7 +674,7 @@ static int legato_end_px(strum_gui *g, const lanegeo *lg, const strum_pattern *p
     int m = lane_stroke(g, lg, sp, j, str, o, vel, &nl);
     for (int k = 0; k < m; ++k)
         if (vel[k] > 0) { grp[np] = sp->pick ? sp->ord[str[k]] : k; po[np++] = o[k]; }
-    strum_legato_ends(np, po, grp, pe);
+    strum_legato_ends(np, po, grp, 0, pe);
     for (int k = 0; k < np; ++k)
         if (po[k] == off && !isinf(pe[k])) return lg->xs[j] + 2 + (int)lround(pe[k] * lg->u);
     if (j + 1 >= len) return LX + LW;

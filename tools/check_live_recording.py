@@ -241,7 +241,8 @@ def simulate(quant=None):
             on = float(t) + off
             oct = key + 12 if twelve and key + 12 <= 127 and key + 12 not in chord else None
             if leg:                         # Legato: до ближайшей ноты другой группы позже; нет — хвост открыт
-                later = [o for q, o in played if q != g and o > off]
+                eps = 2 * float(tempo(t)) / 60 / SR     # ноты ближе 2 сэмплов — один момент (как в плагине)
+                later = [o for q, o in played if q != g and o > off and o - off >= eps]
                 end = float(t) + min(later) if later else INF
             else:
                 end = on + gate

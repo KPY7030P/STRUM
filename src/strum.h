@@ -130,8 +130,9 @@ double strum_swing_shift(double swing, uint64_t no, double step);
 int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double window, double gate_beats,
                       const strum_feel *feel, const float held_vel[], int str[], double off[], float vel[], double *len);
 /* Legato (этап 23), одна формула на звук и ленту: конец ноты k из m — самый ранний момент ноты другой группы позже
- * её (группа — номер порядка у шага с номерами, иначе своя у каждой струны); нет такой — INFINITY (хвост: гаснет на
- * первой ноте следующего удара). off, end — доли от старта удара. */
-void strum_legato_ends(int m, const double off[], const int grp[], double end[]);
+ * её не меньше чем на eps (группа — номер порядка у шага с номерами, иначе своя у каждой струны); нет такой — INFINITY
+ * (хвост: гаснет на первой ноте следующего удара). off, end, eps — доли от старта удара; звук берёт eps = 2 сэмпла
+ * (ноты ближе — один момент: иначе с HUM T note-on и note-off ноты попали бы в один сэмпл), лента — 0. */
+void strum_legato_ends(int m, const double off[], const int grp[], double eps, double end[]);
 
 #endif
