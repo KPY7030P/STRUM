@@ -28,6 +28,8 @@ double voices_next_off(const strum_voices *vs, int *which);   /* INFINITY, ес�
 void   voices_off_at(strum_voices *vs, int which, double beat, strum_emit_fn emit, void *ctx);
 /* note-off (ch, key) в beat, если звучит (Thru, этап 15). */
 void   voices_off_key(strum_voices *vs, double beat, int ch, int key, strum_emit_fn emit, void *ctx);
+/* Legato (этап 23): note-off звучащих позже t переносится на t; all = false — только у открытых (INFINITY). */
+void   voices_cap(strum_voices *vs, double t, bool all);
 void   voices_all_off(strum_voices *vs, double beat, strum_emit_fn emit, void *ctx);
 
 #endif

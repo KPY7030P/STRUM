@@ -301,6 +301,7 @@ static box cell_box(int i, int n)
 }
 static int cx(box b) { return b.x + b.w / 2; }
 static int cy(box b) { return b.y + b.h / 2; }
+#define LX_T 52                                    /* лента: левый край (gui.c LX) */
 static const int k_tab_x[3] = { 20, 70, 115 };    /* ярлыки CHORD, STROKE, FEEL */
 
 /* Параметры вкладки по порядку окна, которые есть в таблице (как layout_cells). */
@@ -418,6 +419,16 @@ static void t_param_cells(inst *x)
                 CHECK(any_gestures() == 0, "%s при MODE OFF тусклая: %d жестов", d->name, any_gestures());
                 push_param(20, need); process(x->p, 64); timer(x);
             }
+            if (ids[i] == STRUM_P_GATE) {          /* этап 23: при Legato GATE тусклая и не правится */
+                push_param(STRUM_P_LEGATO, 1); process(x->p, 64); timer(x);
+                reset_out();
+                drag(x, cx(b), cy(b), 40);
+                process(x->p, 64);
+                CHECK(any_gestures() == 0, "GATE при Legato тусклая: %d жестов", any_gestures());
+                grab(x);
+                save_bmp("window-feel-legato");
+                push_param(STRUM_P_LEGATO, 0); process(x->p, 64); timer(x);
+            }
             double before = value(x, ids[i]);
             reset_out();
             if (d->kind == STRUM_PK_FLOAT) drag(x, cx(b), cy(b), before >= d->max ? -40 : 40);
@@ -502,6 +513,28 @@ static void t_param_cells(inst *x)
     click(x, 13, 33, 0);
     process(x->p, 64);
     CHECK(value(x, STRUM_P_TWELVE) == 0 && gestures(STRUM_P_TWELVE).end == 1, "12 струн обратно: %g", value(x, STRUM_P_TWELVE));
+    reset_out();
+    /* этап 23: Legato — кнопка 17×9 под кнопкой порядка (33, 35), значок «лесенка» 11×5 с (36, 37). Выкл: C_CELL, значок
+     * C_LABEL → щелчок → залита C_TEXT, значок C_BG, жест; линия длины ноты на ленте: в Legato нота шага 0 нижней
+     * струны кончается на следующей струне — середина шага на её линии пуста; обратно */
+    grab(x);
+    uint32_t gl = pix(x, LX_T + 101, 55);
+    CHECK(pix(x, 34, 36) == 0x201D1A && pix(x, 36, 37) == 0x9A9086 && pix(x, 36, 38) == 0x201D1A && value(x, STRUM_P_LEGATO) == 0,
+          "Legato выкл: подложка %06x, значок %06x", pix(x, 34, 36), pix(x, 36, 37));
+    click(x, 41, 39, 0);
+    process(x->p, 64);
+    c = gestures(STRUM_P_LEGATO);
+    CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_LEGATO) == 1, "Legato щелчком: %g (%d/%d)", value(x, STRUM_P_LEGATO), c.begin, c.end);
+    grab(x);
+    CHECK(pix(x, 34, 36) == 0xECE4D8 && pix(x, 36, 37) == 0x121110 && pix(x, 39, 38) == 0x121110,
+          "Legato вкл: подложка %06x, значок %06x", pix(x, 34, 36), pix(x, 36, 37));
+    CHECK(gl != pix(x, LX_T + 101, 55) && pix(x, LX_T + 101, 55) == pix(x, LX_T + 101, 57),
+          "лента: в Legato линия Gate нижней струны не тянется через шаг (%06x → %06x)", gl, pix(x, LX_T + 101, 55));
+    save_bmp("window-legato");
+    reset_out();
+    click(x, 41, 39, 0);
+    process(x->p, 64);
+    CHECK(value(x, STRUM_P_LEGATO) == 0 && gestures(STRUM_P_LEGATO).end == 1, "Legato обратно: %g", value(x, STRUM_P_LEGATO));
     reset_out();
     click(x, 164 + 18 * 2 + 8, 12, 0);         /* слот 3 */
     process(x->p, 64);

@@ -37,8 +37,9 @@ typedef struct {
     bool     copy;         /* note-on копии +12 (12 струн, этап 19): на ленте её нет; читает core_test */
 } strum_out;
 
-/* oct — высота копии на октаву выше (12 струн, этап 19) или −1; решается на старте удара */
-typedef struct { double beat; int16_t ch, key, oct; float vel; double gate; } strum_pending;
+/* oct — высота копии на октаву выше (12 струн, этап 19) или −1; решается на старте удара. end — момент note-off
+ * (доли; Legato, этап 23: момент следующей ноты той же формулой, что её beat, — один сэмпл; INFINITY — хвост) */
+typedef struct { double beat; int16_t ch, key, oct; float vel; double end; } strum_pending;
 
 /* Запись удара для окна (этап 11, gui-tech §4.2): ядро пишет её в момент планирования шага, отмену — когда
  * несыгранные струны отменяются. Время — сэмплы счётчика ядра (strum.samples), сэмпл note-on как у выхода. */
@@ -128,5 +129,10 @@ double strum_swing_shift(double swing, uint64_t no, double step);
  * Возвращает число струн удара (0 у паузы). */
 int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double window, double gate_beats,
                       const strum_feel *feel, const float held_vel[], int str[], double off[], float vel[], double *len);
+/* Legato (этап 23), одна формула на звук и ленту: конец ноты k из m — самый ранний момент ноты другой группы позже
+ * её не меньше чем на eps (группа — номер порядка у шага с номерами, иначе своя у каждой струны); нет такой — INFINITY
+ * (хвост: гаснет на первой ноте следующего удара). off, end, eps — доли от старта удара; звук берёт eps = 2 сэмпла
+ * (ноты ближе — один момент: иначе с HUM T note-on и note-off ноты попали бы в один сэмпл), лента — 0. */
+void strum_legato_ends(int m, const double off[], const int grp[], double eps, double end[]);
 
 #endif

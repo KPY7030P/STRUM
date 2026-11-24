@@ -143,6 +143,15 @@ static int octave_copy(const strum_held held[], int n, int key)
     return up;
 }
 
+void strum_legato_ends(int m, const double off[], const int grp[], double eps, double end[])
+{
+    for (int k = 0; k < m; ++k) {
+        end[k] = INFINITY;
+        for (int q = 0; q < m; ++q)
+            if (grp[q] != grp[k] && off[q] > off[k] && off[q] - off[k] >= eps && off[q] < end[k]) end[k] = off[q];
+    }
+}
+
 /* Шаг no рисунка стартует в beat; grid — его точка сетки (у первого шага g0; у остальных beat = grid + swing).
  * Division и Swing читаются здесь: они задают, когда стартует следующий шаг.
  * Пауза: удара нет, сетка идёт. Глушение: струны по STR снизу вверх, одна сила, короткая длина. */
@@ -152,7 +161,7 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     strum_chordgen g = { (int)param(s, STRUM_I_CHORD_MODE), (int)param(s, STRUM_I_CHORD_TYPE), (int)param(s, STRUM_I_KEY),
                          (int)param(s, STRUM_I_SCALE), (int)param(s, STRUM_I_VOICE), (int)param(s, STRUM_I_VOICE_INPUT) };
     int n = chord_current(&s->chord, &g, held);     /* аккорд и генератор читаются на старте удара, как параметры */
-    if (n == 0) { s->running = false; return; }
+    if (n == 0) { s->running = false; voices_cap(&s->voices, beat, false); return; }   /* Legato: хвост гаснет */
     const strum_step *sp = step_at(s, no);
     double step = step_now(s);
     double next = grid + step;
@@ -178,7 +187,10 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
         h->half = step * s->blk_spb;
         h->end = h->start;
     }
-    if (sp->type == STRUM_STEP_REST) return;           /* пауза: недоигранное прошлого удара доигрывается */
+    if (sp->type == STRUM_STEP_REST) {                 /* пауза: недоигранное прошлого удара доигрывается */
+        voices_cap(&s->voices, beat, false);            /* хвост Legato — до начала паузы */
+        return;
+    }
     /* окно удара — 0.95 от настоящего времени до старта следующего удара (с оттяжкой swing): TIME и HUM T — его
      * доли (этап 14); мс глушения → доли по темпу на старте удара */
     float held_vel[STRUM_CHORD_NOTES];
@@ -190,6 +202,18 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     s->npend = 0;                                       /* несыгранное прошлого удара отменяется */
     s->pend_id = s->hit_id;
     bool twelve = param(s, STRUM_I_TWELVE) >= 0.5;      /* 12 струн читаются на старте удара, как параметры */
+    /* Legato (этап 23): нота — до ближайшей ноты другой группы, хвост открыт (INFINITY); GATE не действует.
+     * Глушение — свои 35 мс. Звучащее гаснет на первой ноте удара (обычный удар закрывает только открытый хвост). */
+    bool leg = param(s, STRUM_I_LEGATO) >= 0.5 && sp->type != STRUM_STEP_X;
+    double lend[STRUM_CHORD_NOTES];
+    if (leg) {
+        int grp[STRUM_CHORD_NOTES], np = 0; double po[STRUM_CHORD_NOTES];
+        for (int k = 0; k < m; ++k)
+            if (vel[k] > 0) { grp[np] = sp->pick ? sp->ord[str[k]] : k; po[np++] = off[k]; }
+        double pe[STRUM_CHORD_NOTES] = { 0 };
+        strum_legato_ends(np, po, grp, 2.0 / s->blk_spb, pe);
+        for (int k = 0, q = 0; k < m; ++k) if (vel[k] > 0) lend[k] = pe[q++];
+    }
     for (int k = 0; k < m; ++k) {
         if (vel[k] <= 0) continue;                      /* велосити 0 — струна не играет */
         /* план — по времени: humanize может переставить струны; при равном моменте — порядок игры */
@@ -197,9 +221,11 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
         while (i > 0 && s->pend[i - 1].beat > beat + off[k]) { s->pend[i] = s->pend[i - 1]; --i; }
         strum_pending *p = &s->pend[i];
         const strum_held *hd = &held[str[k]];
-        p->beat = beat + off[k]; p->ch = hd->ch; p->key = hd->key; p->vel = vel[k] / 127.0f; p->gate = gate;
+        p->beat = beat + off[k]; p->ch = hd->ch; p->key = hd->key; p->vel = vel[k] / 127.0f;
+        p->end = leg ? beat + lend[k] : p->beat + gate;
         p->oct = twelve ? octave_copy(held, n, hd->key) : -1;
     }
+    voices_cap(&s->voices, s->npend ? s->pend[0].beat : beat, param(s, STRUM_I_LEGATO) >= 0.5);
     if (h) {                                            /* струны в порядке игры — как пойдут note-on */
         for (int i = 0; i < s->npend; ++i) {
             const strum_pending *p = &s->pend[i];
@@ -208,7 +234,7 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
             h->row[i] = (uint8_t)r;
             h->vel[i] = (uint8_t)lround(p->vel * 127.0f);
             h->at[i] = abs_sample(s, p->beat);
-            double e = abs_sample(s, p->beat + p->gate);
+            double e = abs_sample(s, isinf(p->end) ? s->next_beat : p->end);   /* хвост Legato — до шага */
             if (e > h->end) h->end = e;
         }
         h->m = (uint8_t)s->npend;
@@ -288,10 +314,10 @@ static void advance(strum *s, uint32_t x)
         } else {
             strum_pending p = s->pend[0];
             memmove(&s->pend[0], &s->pend[1], (size_t)(--s->npend) * sizeof p);
-            voices_note_on(&s->voices, p.beat, p.ch, p.key, p.vel, p.beat + p.gate, emit, s);
+            voices_note_on(&s->voices, p.beat, p.ch, p.key, p.vel, p.end, emit, s);
             if (p.oct >= 0) {                           /* копия: тот же сэмпл, сила, канал и длина */
                 s->emit_copy = true;
-                voices_note_on(&s->voices, p.beat, p.ch, p.oct, p.vel, p.beat + p.gate, emit, s);
+                voices_note_on(&s->voices, p.beat, p.ch, p.oct, p.vel, p.end, emit, s);
                 s->emit_copy = false;
             }
         }
@@ -369,6 +395,11 @@ static void all_released(strum *s)
         hit_cancel(s, s->blk_sample + s->evt_x);
         s->npend = 0;
     }
+    /* Legato: следующего удара нет — хвост гаснет там, где начался бы следующий шаг. Правило: каждый путь, который
+     * ставит running = false без voices_all_off, закрывает открытые голоса */
+    voices_cap(&s->voices, s->next_beat, false);
+    for (int i = 0; i < s->npend; ++i)
+        if (isinf(s->pend[i].end)) s->pend[i].end = fmax(s->next_beat, s->pend[i].beat);
 }
 
 /* Chord Change «заново»: бой останавливается сразу, нажатие в том же сэмпле начинает его с первого шага рисунка.

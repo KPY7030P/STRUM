@@ -363,8 +363,8 @@ static void test5(void)
 {
     printf("сц.5 параметры и сохранение\n");
     strum_params p; strum_params_defaults(&p);
-    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28 };
-    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    static const uint32_t ids[STRUM_NPARAMS] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29 };
+    static const double def[STRUM_NPARAMS] = { 2, 1, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     for (int i = 0; i < STRUM_NPARAMS; ++i) {
         CHECK(p.v[i] == def[i], "дефолт id %u = %g, ждали %g", ids[i], p.v[i], def[i]);
         CHECK(strum_param_def_at(i)->id == ids[i], "id по индексу %d: %u, ждали %u", i, strum_param_def_at(i)->id, ids[i]);
@@ -372,7 +372,7 @@ static void test5(void)
     }
     for (uint32_t id = 2; id <= 9; ++id) CHECK(strum_param_index(id) == -1, "id %u этапа 1 остался", id);
     CHECK(strum_param_index(16) == -1, "id 16 (Hum T в мс) остался");
-    CHECK(strum_param_index(29) == -1 && strum_param_index(0) == -1, "неизвестный id");
+    CHECK(strum_param_index(30) == -1 && strum_param_index(0) == -1, "неизвестный id");
     {   /* Start (этап 6): список KEY, 1/16, 1/8, 1/4, BAR; текст туда и обратно */
         char b[32]; double v = -1;
         strum_param_to_text(STRUM_I_START, 4, b, sizeof b);
@@ -2473,6 +2473,155 @@ static void test39(void)
     grid_check("сц.39 1/4T, перескок", 0, 8 * 24000, 1 / 3.0, 0);
 }
 
+/* ---------- сц.40 Legato (этап 23) ---------- */
+static bool is_on_at(long long t, int not_i)   /* note-on другой ноты в сэмпл t */
+{
+    for (int j = 0; j < g_nrec; ++j) if (j != not_i && g_rec[j].on && g_rec[j].t == t) return true;
+    return false;
+}
+/* Линия Legato: каждая нота (кроме глушения — 35 мс, и копий 12 струн — их сверяет своя проверка) с note-on в [a, b)
+ * гаснет ровно в сэмпл следующего note-on после неё или в ближайшей границе bound[] (пауза, конец боя; ±1 сэмпл: граница
+ * посчитана тестом, а не взята из выхода), что раньше. */
+static void legato_line(const char *what, long long a, long long b, const long long *bound, int nb)
+{
+    int bad = 0, seen = 0;
+    long long mute = (long long)floor(STRUM_MUTE_LEN_MS / 1000.0 * SR + 0.5);
+    for (int i = 0; i < g_nrec; ++i) {
+        const rec *r = &g_rec[i];
+        if (!r->on || r->copy || r->t < a || r->t >= b) continue;
+        long long off = off_after(i), want = -1;
+        bool bnd = false;
+        if (off >= 0 && llabs(off - r->t - mute) <= 2) continue;
+        for (int j = 0; j < g_nrec; ++j)
+            if (g_rec[j].on && g_rec[j].t > r->t && (want < 0 || g_rec[j].t < want)) want = g_rec[j].t;
+        for (int k = 0; k < nb; ++k) if (bound[k] > r->t && (want < 0 || bound[k] < want)) { want = bound[k]; bnd = true; }
+        seen++;
+        if (bnd ? llabs(off - want) > 1 : off != want) { bad++; if (bad <= 4) printf("  %s: нота %d с %lld гаснет в %lld, ждали %lld\n", what, r->key, r->t, off, want); }
+    }
+    CHECK(bad == 0 && seen > 0, "%s: каждая нота — до следующей (%d нот, ошибок %d)", what, seen, bad);
+}
+static long long smp(double beat) { return (long long)ceil(beat * SR / 2); }   /* 120 BPM */
+static void test40(void)
+{
+    printf("сц.40 Legato: нота до следующей ноты\n");
+    /* C6, 1/4 (шаг 0.5), 120 BPM, GATE 4 (в Legato не действует). Слот 1, 5 шагов: перебор «бас, 3, 2, 1»; вверх с
+     * двумя струнами под одним номером (1-2-2-3); глушение; TIME 0 — всё разом; пауза. Цикл 2.5 доли, два цикла. */
+    static strum_bank bk; bk = strum_factory_bank;
+    strum_pattern *pt = &bk.slot[0];
+    pt->len = 5;
+    pt->step[0] = pick_step(STRUM_STEP_D, 100, 0, "100234");
+    pt->step[1] = pick_step(STRUM_STEP_U, 100, 0, "122300");
+    pt->step[2] = strum_step_default(STRUM_STEP_X);
+    pt->step[3] = pick_step(STRUM_STEP_D, 0, 0, "111111");
+    pt->step[4] = strum_step_default(STRUM_STEP_REST);
+    ev e[40]; int n = chord_evs(e, 0, C6, 6, 0, 5, 0);
+    scen s; scen_init(&s, 120, e, n, 7); scen_param(&s, STRUM_P_DIVISION, 2); s.bank = &bk;
+    scen_param(&s, STRUM_P_GATE, 4); scen_param(&s, STRUM_P_LEGATO, 1);
+    compare_blocks("сц.40", &s);
+    run(&s);
+    check_pairs("сц.40");
+    long long rest[] = { smp(2.0), smp(4.5) };
+    legato_line("сц.40 перебор", 0, smp(5), rest, 2);
+    /* шаг 1 (вверх, номера 1-2-2-3 по 6-й, 5-й, 4-й, 3-й): 5-я и 4-я — в один сэмпл, гаснут вместе на 3-й */
+    long long t2 = smp(0.5 + 0.2375);
+    int a = find_on(45, t2, 1), b = find_on(50, t2, 1);
+    CHECK(a >= 0 && b >= 0 && g_rec[a].t == g_rec[b].t && off_after(a) == off_after(b) && find_on(55, off_after(a), 0) >= 0,
+          "сц.40: номер 2 у двух струн — вместе звучат и вместе гаснут на номере 3");
+    /* последняя нота шага 0 (1-я струна) — до первой ноты шага 1 (6-я струна, в начале удара) */
+    a = find_on(64, smp(0.475), 1);
+    CHECK(a >= 0 && off_after(a) == smp(0.5) && find_on(40, smp(0.5), 0) >= 0,
+          "сц.40: последняя нота шага — до первой ноты следующего (%lld)", a >= 0 ? off_after(a) : -1);
+    /* последняя нота шага 1 гаснет на первой струне глушения; TIME 0 — все 6 вместе до начала паузы */
+    a = find_on(55, smp(0.975), 1);
+    CHECK(a >= 0 && off_after(a) == smp(1.0), "сц.40: глушение обрывает линию (%lld)", a >= 0 ? off_after(a) : -1);
+    int all = 0;
+    for (int i = 0; i < 6; ++i) { int k = find_on(C6[i], smp(1.5), 1); all += k >= 0 && llabs(off_after(k) - smp(2.0)) <= 1; }
+    CHECK(all == 6, "сц.40: TIME 0 — все 6 вместе до паузы (%d)", all);
+    CHECK(count_on(0, 5, 120) == 2 * (4 + 4 + 6 + 6), "сц.40: нот %d", count_on(0, 5, 120));
+
+    /* Разброс HUM T 20, 40 зёрен: пары целы (нулевых нет), каждая нота гаснет на note-on другой ноты или на паузе */
+    scen_param(&s, STRUM_P_HUM_T, 20);
+    compare_blocks("сц.40 HUM T", &s);
+    int lone = 0, zero = 0;
+    for (uint32_t seed = 1; seed <= 40; ++seed) {
+        s.seed = seed;
+        run(&s);
+        check_pairs("сц.40 HUM T");
+        for (int i = 0; i < g_nrec; ++i) {
+            if (!g_rec[i].on) continue;
+            long long off = off_after(i);
+            zero += off == g_rec[i].t;
+            if (off - g_rec[i].t > 1600 && off - g_rec[i].t < 1760) continue;   /* глушение, 35 мс */
+            if (llabs(off - smp(2.0)) <= 1 || llabs(off - smp(4.5)) <= 1 || is_on_at(off, i)) continue;
+            lone++;
+        }
+    }
+    CHECK(lone == 0 && zero == 0, "сц.40 HUM T: ноты гаснут на следующей ноте (%d мимо, нулевых %d)", lone, zero);
+    s.seed = 0;
+    scen_param(&s, STRUM_P_HUM_T, 0);
+    /* ноты разных групп ближе eps (2 сэмпла) — один момент: нота не гаснет на соседке в тот же сэмпл */
+    {
+        double eps = 2.0 / 24000, o[3] = { 0, 0.5 * eps, 0.2 }, en[3]; int gr[3] = { 1, 2, 3 };
+        strum_legato_ends(3, o, gr, eps, en);
+        CHECK(en[0] == 0.2 && en[1] == 0.2 && isinf(en[2]), "сц.40: ноты ближе 2 сэмплов — один момент (%g %g %g)", en[0], en[1], en[2]);
+    }
+
+    /* 12 струн: копия гаснет вместе со своей струной */
+    scen_param(&s, STRUM_P_TWELVE, 1);
+    run(&s);
+    check_pairs("сц.40 12 струн");
+    int cp = 0, cpok = 0;
+    for (int i = 0; i < g_nrec; ++i) if (g_rec[i].on && g_rec[i].copy) {
+        cp++;
+        int o = find_on(g_rec[i].key - 12, g_rec[i].t, 0);
+        cpok += o >= 0 && off_after(o) == off_after(i);
+    }
+    CHECK(cp > 0 && cp == cpok, "сц.40: копии 12 струн гаснут со своей струной (%d из %d)", cpok, cp);
+
+    /* Заводской DU, отпускание: Release Stops вкл и выкл — хвост гаснет на месте следующего шага, ничего не висит.
+     * 1.3 — после удара вверх в 1.0; 1.02 — посреди него (вкл: несыгранные отменены, сыгранные — до мест отменённых). */
+    static const double rel[] = { 1.3, 1.02 };
+    for (int rs = 0; rs < 2; ++rs)
+        for (int q = 0; q < 2; ++q) {
+            ev f[20]; int m = chord_evs(f, 0, C6, 6, 0, rel[q], 0);
+            scen t; scen_init(&t, 120, f, m, 3); scen_param(&t, STRUM_P_DIVISION, 2); scen_param(&t, STRUM_P_LEGATO, 1);
+            scen_param(&t, STRUM_P_RELEASE_STOPS, rs);
+            compare_blocks("сц.40 отпускание", &t);
+            run(&t);
+            char w[64]; snprintf(w, sizeof w, "сц.40 отпускание %.2f, Release Stops %d", rel[q], rs);
+            check_pairs(w);
+            long long last = 0;
+            for (int i = 0; i < g_nrec; ++i) if (g_rec[i].t > last) last = g_rec[i].t;
+            long long want = q == 1 && rs ? -1 : smp(1.5);
+            if (want > 0) CHECK(llabs(last - want) <= 1, "%s: последнее событие %lld, ждали конец на 1.5 (%lld)", w, last, want);
+            else CHECK(last < smp(1.5), "%s: последнее событие %lld — до 1.5", w, last);
+            long long end[] = { smp(1.5) };
+            if (q == 0) legato_line(w, 0, smp(1.5), end, 1);
+        }
+
+    /* Legato выкл в 1.25: обычный удар в 1.5 закрывает хвост на своей первой ноте; Thru и стоп транспорта с открытым
+     * хвостом — ничего не висит */
+    {
+        ev f[24]; int m = chord_evs(f, 0, C6, 6, 0, 3, 0);
+        f[m++] = (ev){ 1.25, EV_PARAM, 0, 0, STRUM_P_LEGATO, 0 };
+        scen t; scen_init(&t, 120, f, m, 4); scen_param(&t, STRUM_P_DIVISION, 2); scen_param(&t, STRUM_P_LEGATO, 1);
+        run(&t);
+        check_pairs("сц.40 Legato выкл");
+        int z = find_on(64, smp(1.0 + 0.19 * 0.95 * 0.5), 1);   /* удар вниз в 1.0: 1-я струна — последняя */
+        CHECK(z >= 0 && off_after(z) == smp(1.5), "сц.40: выкл — хвост до первой ноты обычного удара (%lld)", z >= 0 ? off_after(z) : -1);
+        f[m - 1] = (ev){ 1.25, EV_PARAM, 0, 1, STRUM_P_THRU, 0 };
+        run(&t);
+        check_pairs("сц.40 Thru с хвостом");
+        f[m - 1] = (ev){ 1.25, EV_FORGET, 0, 0, 0, 0 };
+        run(&t);
+        check_pairs("сц.40 стоп с хвостом");
+    }
+    /* значение сохраняется и читается текстом */
+    char txt[16]; double tv;
+    strum_param_to_text(STRUM_I_LEGATO, 1, txt, sizeof txt);
+    CHECK(!strcmp(txt, "On") && strum_param_from_text(STRUM_I_LEGATO, "Off", &tv) && tv == 0, "сц.40: текст Legato «%s»", txt);
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -2484,7 +2633,7 @@ int main(void)
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
     test27(); test28(); test29(); test30(); test31(); test32();
-    test33(); test34(); test35(); test36(); test37(); test38(); test39();
+    test33(); test34(); test35(); test36(); test37(); test38(); test39(); test40();
     test_layout();
     CHECK(g_hit_bad == 0 && g_hit_ons > 1000, "записи ударов = выход: %d прогонов, не совпало %d, note-on %d", g_hit_runs, g_hit_bad, g_hit_ons);
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
