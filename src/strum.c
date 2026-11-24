@@ -90,6 +90,44 @@ static double swing_shift(const strum *s, uint64_t no, double step)
     return strum_swing_shift(param(s, STRUM_I_SWING), no, step);
 }
 
+/* Сетка транспорта (этап 21): при играющем транспорте точки сетки — кратные полупериода в позиции транспорта, от 0
+ * песни. Позиция момента beat часов ядра — beat − (начало блока − позиция транспорта на начале блока). */
+static double song_of(const strum *s, double beat) { return beat - s->blk_beat + s->grid.song; }
+static double beat_of(const strum *s, double song) { return song - s->grid.song + s->blk_beat; }
+/* Ближайшая к моменту beat точка сетки транспорта с шагом step (ничья — поздняя), в часах ядра. */
+static double nearest_point(const strum *s, double beat, double step)
+{
+    return beat_of(s, floor(song_of(s, beat) / step + 0.5 + 1e-9) * step);
+}
+
+/* Точка следующего шага с номером no (нечётный — с оттяжкой swing). При транспорте оттяжка — по чётности точки
+ * транспорта (восьмые такта), без него — по счётчику от нажатия. */
+static void set_next(strum *s, double grid, uint64_t no, double step)
+{
+    uint64_t par = no;
+    if (s->grid.ok) par = (uint64_t)llround(song_of(s, grid) / step);
+    s->next_grid = grid;
+    s->next_len = step;
+    s->next_step = no;
+    s->next_beat = grid + swing_shift(s, par, step);
+}
+
+/* Начало блока (этап 21): следующая точка сетки — на сетке транспорта. Пока транспорт идёт ровно, точка уже кратна
+ * полупериоду и не двигается. После перескока, лупа, пуска транспорта она встаёт на ближайшую точку новой позиции,
+ * но не раньше начала блока: рука не останавливается, бой садится на доли. Номер шага идёт дальше. */
+static void snap_next(strum *s)
+{
+    if (!s->running || !s->grid.ok || !(s->next_len > 0)) return;
+    double k = floor(song_of(s, s->next_grid) / s->next_len + 0.5 + 1e-9);
+    set_next(s, beat_of(s, k * s->next_len), s->next_step, s->next_len);
+    /* после перескока точка позади: следующая. Несыгранный удар прошлого блока бывает раньше начала этого меньше
+     * чем на сэмпл (sample_of округляет вверх) — он остаётся. */
+    while (s->next_beat < s->blk_beat - 1.0 / s->blk_spb) {
+        k += 1;
+        set_next(s, beat_of(s, k * s->next_len), s->next_step, s->next_len);
+    }
+}
+
 /* 12 струн (этап 19): копия струны key на октаву выше; −1, если выше 127 или такая высота уже есть в аккорде. */
 static int octave_copy(const strum_held held[], int n, int key)
 {
@@ -113,12 +151,11 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     const strum_step *sp = step_at(s, no);
     double step = step_now(s);
     double next = grid + step;
+    if (s->grid.ok) next = nearest_point(s, next, step);   /* ближайшая точка транспорта (этап 21) */
     uint64_t adv = 1;
     while (next <= beat) { next += step; ++adv; }       /* окно аккорда длиннее полупериода: пропущенные шаги */
     s->running = true;
-    s->next_grid = next;
-    s->next_beat = next + swing_shift(s, no + adv, step);
-    s->next_step = no + adv;
+    set_next(s, next, no + adv, step);
     if (sp->type != STRUM_STEP_REST) hit_cancel(s, abs_sample(s, beat));   /* недоигранное прошлого удара */
     strum_hit *h = hit_new(s, STRUM_HIT_STROKE);
     ++s->hit_id;                                        /* номер идёт, даже если запись не влезла */
@@ -366,6 +403,7 @@ int strum_block(strum *s, double start_beat, double samples_per_beat, double tem
     s->blk_beat = start_beat; s->blk_spb = samples_per_beat; s->blk_frames = frames ? frames : 1;
     if (tempo > 1.0) s->tempo = tempo;
     s->blk_sample = s->samples;
+    snap_next(s);                                       /* сетка — по транспорту этого блока (этап 21) */
     if (s->kill_sounding) {
         voices_all_off(&s->voices, start_beat, emit, s);
         s->kill_sounding = false;

@@ -24,8 +24,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import live_scenario as S
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEMO = (r'C:\ProgramData\Ableton\.Live 12 Suite_updated\Resources\Core Library\Lessons\Demo Songs'
-        r'\Chuck Sutton - Patience (Live 12 Suite Demo).als')
+# папка Live меняется с обновлением (.Live 12 Suite_updated ↔ Live 12 Suite): берём первую, где демо есть
+DEMO_NAME = r'Resources\Core Library\Lessons\Demo Songs\Chuck Sutton - Patience (Live 12 Suite Demo).als'
+DEMO = next((p for p in (os.path.join(r'C:\ProgramData\Ableton', d, DEMO_NAME)
+                         for d in ('Live 12 Suite', '.Live 12 Suite_updated')) if os.path.exists(p)),
+            os.path.join(r'C:\ProgramData\Ableton\Live 12 Suite', DEMO_NAME))
 TEMPLATE = os.path.join(REPO, 'live', 'templates', 'vst3_plugin_device.xml')
 STRUM_TEMPLATE = os.path.join(REPO, 'live', 'templates', 'strum_device.xml')
 OUT_DIR = os.path.join(REPO, 'live', 'STRUM Test Project')
@@ -515,8 +518,16 @@ Hum V, Follow, Start, Chord Mode, Chord Type, Key, Scale, Voice, Voice Input. Л
                  всё разом (TIME 0) / глушение 6-я, 4-я, 2-я / вверх по нижним трём (без номеров, как раньше)
   такты 196-197  4 ноты C E G C: тот же перебор, струн 5 и 6 нет — играют только струны с номером среди 4 нижних
   Чек-лист — docs/owner-check-20.md.
+Этап 21, такты 201-210: ритм не сбивается — удары всегда на долях такта, когда бы ни сменился слот. Темп 70.
+  такты 202-205  6 нот с 202.3 (не с такта), 1/4: слот 2 на 203.2 и 1/16, слот 6 на 204.3, слот 8 сразу после 205.1 —
+                 удары остаются на долях, новый слот продолжает счёт шагов от нажатия
+  такты 207-208  6 нот нажаты мимо доли (207.2 + 5/16): первый удар сразу, следующие — на долях; слот 3 на 207.4 и 1/16
+  такты 209-210  C, 1/8, Swing 50: слот 5 на 209.3 и 1/32 — оттяжка на тех же восьмых такта
+  Руками: курсор в другое место клипа во время игры и пуск с середины длинной ноты — удары на долях
+  (docs/owner-check-21.md, п. про курсор).
+  Чек-лист — docs/owner-check-21.md.
 Объективная проверка (главная): Claude делает её сам через ableton-probe (docs/LIVE_AUTOMATION.md). Руками:
-луп выключить, встать на такт 1, запись (F9), доиграть до такта 200, Stop, сохранить (Ctrl+S) и сказать
+луп выключить, встать на такт 1, запись (F9), доиграть до такта 211, Stop, сохранить (Ctrl+S) и сказать
 Claude — он сверит записанные ноты со своей копией формул (python tools/check_live_recording.py).
 Проверка лупа этапа 2: луп включить обратно, запись с такта 1, дать лупу 45-48 прокрутиться 2 раза, Stop.
 Чек-листы: docs/owner-check-1.md (такты 1-24), docs/owner-check-2.md (25-48), docs/owner-check-3.md (49-60),
@@ -525,7 +536,7 @@ docs/owner-check-5.md (77-92), docs/owner-check-6.md (93-104), docs/owner-check-
 docs/owner-check-8.md (117-124, окно), docs/owner-check-11.md (125-132, удар виден), docs/owner-check-12.md (133-136, CC и колесо),
 docs/owner-check-14.md (137-153, удар от темпа и шага), docs/owner-check-15.md (154-161, Thru),
 docs/owner-check-17.md (162-175, октава клавиши), docs/owner-check-19.md (181-188, 12 струн),
-docs/owner-check-20.md (191-198, перебор).
+docs/owner-check-20.md (191-198, перебор), docs/owner-check-21.md (201-210, ритм при смене слота и курсора).
 '''
 with open(os.path.join(OUT_DIR, 'КАК ПОЛЬЗОВАТЬСЯ.txt'), 'w', encoding='utf-8', newline=chr(10)) as f:
     f.write(GUIDE_RU)

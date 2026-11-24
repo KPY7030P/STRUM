@@ -73,6 +73,8 @@ typedef struct {
     double        next_grid;        /* точка сетки следующего шага (swing её не двигает) */
     double        next_beat;        /* старт следующего удара: точка сетки + оттяжка swing у нечётного шага */
     uint64_t      next_step;        /* счётчик шагов от первого нажатия; шаг рисунка = счётчик % длина слота */
+    double        next_len;         /* полупериод, которым поставлена next_grid: при играющем транспорте next_grid —
+                                     * кратное его в позиции транспорта (этап 21) */
     uint32_t      rng;              /* генератор humanize (strum_rand); strum_init ставит STRUM_RNG_SEED */
 
     strum_pending pend[STRUM_CHORD_NOTES];   /* несыгранные струны текущего удара, по времени */

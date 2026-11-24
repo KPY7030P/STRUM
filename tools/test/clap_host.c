@@ -1,7 +1,8 @@
 /* Мини-хост CLAP: грузит настоящий STRUM.clap и проверяет слой CLAP.
  *   clap_host.exe <STRUM.clap> [-v]
  *   clap_host.exe <STRUM.clap> --script <файл> [блок]  — прогнать сценарий и напечатать выход
- *     (строки файла: "tempo T", "on доля высота велосити", "off доля высота", "param доля id значение", "end доля";
+ *     (строки файла: "tempo T", "on доля высота велосити", "off доля высота", "param доля id значение", "end доля",
+ *      "jump доля позиция" и "play доля позиция" — транспорт с позиции (с блока этой доли), "stop доля 0";
  *      выход: "ON|OFF высота велосити127 сэмпл"; так check_live_recording.py --plugin сверяет такты Live)
  * Сценарии: тест 1 и 3 спецификации, блоки 1/64/256/4096, круг сохранения, состояние этапа 1 (id 2-9),
  * деактивация посреди удара, note-on с velocity 0, генератор аккордов (канал клавиши). Выход 0 — всё прошло; -v печатает лог выходных событий с абсолютным временем. */
@@ -109,7 +110,9 @@ static void kill(const clap_plugin_t *p) { p->stop_processing(p); p->deactivate(
 /* Сценарий: события (доля, тип, высота/id, значение); hook — что сделать перед блоком с этим сэмплом. */
 typedef struct { double beat; int kind; int key; double v; } sev;   /* kind: 0 on, 1 off, 2 param, 3 deactivate+activate,
                                                                        4 стоп транспорта, 5 транспорта нет (NULL),
-                                                                       6 MIDI: key = статус | data1 << 8, v = data2 */
+                                                                       6 MIDI: key = статус | data1 << 8, v = data2,
+                                                                       7 перескок транспорта: позиция v (этап 21),
+                                                                       8 пуск транспорта с позиции v */
 static long long b2s(double tempo, double b) { return (long long)floor(b * SR * 60.0 / tempo + 0.5); }
 
 static void run(const clap_plugin_t *p, double tempo, const sev *ev, int nev, double beats, uint32_t bs)
@@ -126,6 +129,7 @@ static void run(const clap_plugin_t *p, double tempo, const sev *ev, int nev, do
     pr.in_events = &in_ev; pr.out_events = &out_ev; pr.steady_time = -1;
     g_nrec = 0; g_nmrec = 0; g_seq = 0;
     long long total = b2s(tempo, beats);
+    double song_off = 0;                                 /* позиция транспорта − доля сценария (перескок, этап 21) */
     int ei = 0;
     for (long long at = 0; at < total; at += bs) {
         in_n = 0; last_time = -1; block_start = at;
@@ -137,11 +141,15 @@ static void run(const clap_plugin_t *p, double tempo, const sev *ev, int nev, do
             else if (ev[ei].kind == 3) { p->stop_processing(p); p->deactivate(p); p->activate(p, SR, 1, 4096); p->start_processing(p); }
             else if (ev[ei].kind == 6) push_midi((uint32_t)(t - at), (uint8_t)(ev[ei].key & 0xFF), (uint8_t)(ev[ei].key >> 8), (uint8_t)ev[ei].v);
             else if (ev[ei].kind == 4) tr.flags &= ~(uint32_t)(CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE);
+            else if (ev[ei].kind == 7 || ev[ei].kind == 8) {   /* с этого блока позиция — v (на начале блока) */
+                song_off = ev[ei].v - at * tempo / 60.0 / SR;
+                if (ev[ei].kind == 8) tr.flags |= CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE;
+            }
             else pr.transport = NULL;
             ei++;
         }
         pr.frames_count = bs;
-        tr.song_pos_beats = (clap_beattime)llround(at * tempo / 60.0 / SR * CLAP_BEATTIME_FACTOR);
+        tr.song_pos_beats = (clap_beattime)llround((at * tempo / 60.0 / SR + song_off) * CLAP_BEATTIME_FACTOR);
         tr.bar_start = (clap_beattime)(floor((double)tr.song_pos_beats / CLAP_BEATTIME_FACTOR / 4) * 4 * CLAP_BEATTIME_FACTOR);
         p->process(p, &pr);
     }
@@ -202,7 +210,9 @@ int main(int argc, char **argv)
             else if (sscanf(line, "tempo %lf", &a) == 1) tempo = a;
             else if (sscanf(line, "end %lf", &a) == 1) endb = a;
             else if (sscanf(line, "%15s %lf %lf %lf", w, &a, &b, &c) >= 3) {
-                int kind = !strcmp(w, "on") ? 0 : !strcmp(w, "off") ? 1 : 2;
+                int kind = !strcmp(w, "on") ? 0 : !strcmp(w, "off") ? 1 : !strcmp(w, "stop") ? 4 : !strcmp(w, "jump") ? 7 :
+                           !strcmp(w, "play") ? 8 : 2;
+                if (kind >= 4) c = b;                    /* stop доля 0, jump/play доля позиция */
                 se[ns++] = (sev){ a, kind, (int)b, kind == 0 ? c / 127.0 : c };
             }
         }

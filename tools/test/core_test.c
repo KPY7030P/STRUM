@@ -715,6 +715,10 @@ static void host_build(const hostsc *h)
     long long at = 0; int bi = 0; h_blk_n = 0;
     long long next_blk = 0;
     for (long long s = 0; s < h->total; ++s) {
+        /* Live режет блок перед перескоком (стык лупа, щелчок по таймлайну): перескок — на границе блока */
+        bool cut = (s == h->jump_at) ||
+                   (s > 0 && h->loop_e > h->loop_s && h_pos[s - 1] + (h->edge ? blk_tempo : tempo_of(h, h_pos[s - 1])) / 60.0 / SR >= h->loop_e);
+        if (cut && s != next_blk) next_blk = s;
         if (s == next_blk) {
             h_blk_at[h_blk_n++] = (int)s;
             next_blk = s + h->blocks[bi++ % h->nblocks];
@@ -741,7 +745,7 @@ static long long host_sample(double b)
     return s;
 }
 
-typedef struct { long long t; int type, key; } hev;
+typedef struct { long long t; int type, key; double v; } hev;   /* параметр: key — индекс STRUM_I_*, v — значение */
 /* Гонит ядро как plugin.c: темп блока, позиция, если играет; стоп → forget. */
 static void run_host(const hostsc *h, const hev *e, int ne, int division)
 {
@@ -765,6 +769,7 @@ static void run_host(const hostsc *h, const hev *e, int ne, int division)
         while (ei < ne && e[ei].t < at + frames) {
             strum_in *x = &in[nin++]; memset(x, 0, sizeof *x);
             x->time = (uint32_t)(e[ei].t - at); x->type = (uint8_t)e[ei].type; x->key = (int16_t)e[ei].key; x->vel = .8f;
+            if (x->type == STRUM_IN_PARAM) { x->param = e[ei].key; x->value = e[ei].v; }
             ei++;
         }
         int no = strum_block(&st, start, clock_samples_per_beat(&ck), ck.tempo, (uint32_t)frames, in, nin, out, 4096);
@@ -777,8 +782,8 @@ static void run_host(const hostsc *h, const hev *e, int ne, int division)
 static int chord_hev(hev *e, long long on, long long off)
 {
     int n = 0;
-    for (int i = 0; i < 5; ++i) e[n++] = (hev){ on, STRUM_IN_NOTE_ON, CH5[i] };
-    for (int i = 0; i < 5; ++i) e[n++] = (hev){ off, STRUM_IN_NOTE_OFF, CH5[i] };
+    for (int i = 0; i < 5; ++i) e[n++] = (hev){ on, STRUM_IN_NOTE_ON, CH5[i], 0 };
+    for (int i = 0; i < 5; ++i) e[n++] = (hev){ off, STRUM_IN_NOTE_OFF, CH5[i], 0 };
     return n;
 }
 /* Начала ударов: аккорд из 5 струн, каждый удар играет все пять — каждая пятая note-on открывает удар.
@@ -840,7 +845,38 @@ static void test8(void)
     test8_one("сц.8 рампа, разные блоки", ramp, 3, 10, true, bvar, 6);
 }
 
-/* 9: луп назад, стоп, старт с середины, перескок вперёд — часы не прыгают: удары идут ровно по темпу */
+/* 9 (с этапа 21): луп назад, стоп, старт с середины, перескок вперёд. Первый удар — в нажатие; пока транспорт стоит —
+ * по темпу от нажатия; пока играет — на сетке транспорта (кратные полупериода от 0 песни), после перескока — на
+ * ближайшей точке новой позиции; вниз и вверх чередуются (счётчик шагов идёт дальше). */
+static void grid_check(const char *what, long long on, long long off, double step, double swing)
+{
+    long long t[512]; int dir[512];
+    int ns = strokes(t, dir, 512), bad = 0;
+    double spb = SR * 60.0 / 120.0, one = 1.0 / spb;     /* 120 BPM: сэмплов на долю, доля одного сэмпла */
+    double shift = swing / 100.0 * step / 3.0;
+    long long ss = llround(step * spb), sh = llround(shift * spb);
+    CHECK(ns > 1 && llabs(t[0] - on) <= 1, "%s: первый удар в %lld, нажатие %lld", what, ns ? t[0] : -1, on);
+    bool played = false;
+    for (int k = 1; k < ns; ++k) {
+        long long d = t[k] - t[k - 1];
+        if (d < ss / 2 - sh - 2 || d > ss * 2 + sh + 2)   /* после перескока — до двух шагов: ближайшая точка впереди */
+            if (bad++ < 5) printf("  %s: удар %d через %lld сэмплов после прошлого (шаг %lld)\n", what, k, d, ss);
+        if (dir[k] != (k % 2 ? STRUM_UP : STRUM_DOWN))
+            if (bad++ < 5) printf("  %s: удар %d не того направления\n", what, k);
+        if (h_play[t[k]]) {
+            played = true;
+            double p = h_pos[t[k]];
+            double kp = floor((p + 1e-9) / step);
+            double want = kp * step + (((long long)kp & 1) ? shift : 0);
+            if (p - want < -1e-9 || p - want > 1.5 * one)
+                if (bad++ < 5) printf("  %s: удар %d на позиции %.5f, точка сетки %.5f\n", what, k, p, want);
+        } else if (!played && llabs(t[k] - (on + k * ss)) > 1)
+            if (bad++ < 5) printf("  %s: удар %d в %lld, ждали по темпу %lld\n", what, k, t[k], on + k * ss);
+    }
+    CHECK(bad == 0, "%s: %d ударов не на сетке", what, bad);
+    CHECK(ns > 0 && off - t[ns - 1] <= ss * 2 + sh + 1, "%s: последний удар за %lld до отпускания", what, ns ? off - t[ns - 1] : -1);
+    check_pairs(what);
+}
 static void test9_one(const char *what, hostsc *h, long long on, long long off, bool expect_forget)
 {
     static const int b256[] = { 256 };
@@ -849,22 +885,13 @@ static void test9_one(const char *what, hostsc *h, long long on, long long off, 
     host_build(h);
     hev e[16]; int ne = chord_hev(e, on, off);
     run_host(h, e, ne, 2);
+    if (!expect_forget) { grid_check(what, on, off, 0.5, 0); return; }
     long long t[256]; int dir[256];
     int ns = strokes(t, dir, 256), bad = 0;
-    long long step = 12000;                   /* полдоли при 120 */
-    int want = (int)((off - on + step - 1) / step);
-    if (!expect_forget) {
-        CHECK(ns == want, "%s: ударов %d, ждали %d", what, ns, want);
-        for (int k = 0; k < ns; ++k)
-            if (llabs(t[k] - (on + k * step)) > 1 || dir[k] != ((k % 2) ? STRUM_UP : STRUM_DOWN))
-                if (bad++ < 5) printf("  %s: удар %d в %lld, ждали %lld\n", what, k, t[k], on + k * step);
-        CHECK(bad == 0, "%s: %d ударов не по темпу", what, bad);
-    } else {
-        /* стоп гасит и забывает аккорд: после стопа ударов нет */
-        for (int k = 0; k < ns; ++k) if (t[k] >= h->stop_from + 256) bad++;
-        CHECK(bad == 0, "%s: %d ударов после стопа", what, bad);
-        CHECK(ns > 0, "%s: до стопа ударов нет", what);
-    }
+    /* стоп гасит и забывает аккорд: после стопа ударов нет */
+    for (int k = 0; k < ns; ++k) if (t[k] >= h->stop_from + 256) bad++;
+    CHECK(bad == 0, "%s: %d ударов после стопа", what, bad);
+    CHECK(ns > 0, "%s: до стопа ударов нет", what);
     check_pairs(what);
 }
 static void test9(void)
@@ -887,6 +914,10 @@ static void test9(void)
     /* стоп посреди игры: forget, после стопа тихо */
     memset(&h, 0, sizeof h); h.stop_from = 60000; h.stop_to = HMAX; h.jump_at = -1;
     test9_one("сц.9 стоп", &h, 0, 4 * 24000, true);
+    /* луп 2-3.8: длина не кратна полупериоду — после каждого стыка удары на долях лупа, а не через полдоли */
+    memset(&h, 0, sizeof h); h.stop_from = h.stop_to = -1; h.jump_at = -1;
+    h.loop_s = 2; h.loop_e = 3.8;
+    test9_one("сц.9 луп не кратен шагу", &h, 0, 10 * 24000, false);
 }
 
 /* Удар от темпа (этап 14): разнос — та же доля шага на 70 и 160 BPM (в сэмплах — обратно темпу); одна нота; 6 нот */
@@ -1460,8 +1491,8 @@ static void test27(void)
     start_case("сц.27 1/8: на 1/32 раньше 1/8", STRUM_START_8, 0.875, 1.6, 0, false, 0, e8, 2);
     static const double l8[] = { 1.5, 2.0 };     /* 1.2: от 1.0 опоздание 0.2 > 1/32 — следующая точка 1/8, 1.5 */
     start_case("сц.27 1/8: на 0.2 доли позже — следующая 1/8", STRUM_START_8, 1.2, 2.2, 0, false, 0, l8, 2);
-    static const double e16[] = { 1.25, 1.75, 2.25 };
-    start_case("сц.27 1/16: между точками ближе к 1.25 — 1.25", STRUM_START_16, 1.2, 2.4, 0, false, 0, e16, 3);
+    static const double e16[] = { 1.25, 2.0 };   /* дальше — сетка 1/4: 1.75 ровно между 1.5 и 2.0, ничья — поздняя */
+    start_case("сц.27 1/16: между точками ближе к 1.25 — 1.25", STRUM_START_16, 1.2, 2.4, 0, false, 0, e16, 2);
     static const double bar_e[] = { 4.0, 4.5, 5.0 };
     start_case("сц.27 BAR: на 1/32 раньше такта — на такте", STRUM_START_BAR, 3.875, 5.2, 0, false, 0, bar_e, 3);
     start_case("сц.27 BAR: на 1/32 раньше доли — ждёт такта", STRUM_START_BAR, 0.875, 5.2, 0, false, 0, bar_e, 3);
@@ -1469,8 +1500,9 @@ static void test27(void)
     start_case("сц.27 BAR: на 1/64 позже такта — сразу", STRUM_START_BAR, 4.0625, 5.2, 0, false, 0, bar_l, 3);
     static const double bar3[] = { 3.0, 3.5, 4.0 };
     start_case("сц.27 BAR 3/4: такт 3 доли", STRUM_START_BAR, 2.0, 4.2, 0, false, 3, bar3, 3);
-    static const double key[] = { 0.875, 1.375, 1.875, 2.375, 2.875 };
-    start_case("сц.27 KEY: от нажатия", STRUM_START_KEY, 0.875, 3.2, 0, false, 0, key, 5);
+    /* KEY (этап 21): первый удар в нажатие, дальше — точки сетки транспорта (ближайшая к нажатию + полупериод) */
+    static const double key[] = { 0.875, 1.375, 1.875, 2.375, 2.875 }, key_tr[] = { 0.875, 1.5, 2.0, 2.5, 3.0 };
+    start_case("сц.27 KEY: первый в нажатие, дальше по сетке", STRUM_START_KEY, 0.875, 3.2, 0, false, 0, key_tr, 5);
     start_case("сц.27 1/4 без транспорта — как KEY", STRUM_START_4, 0.875, 3.2, 0, true, 0, key, 5);
 
     /* луп 0-4: нажатие на 3.875 (1/32 до конца лупа) — точка сетки 4.0 = стык, транспорт уже на 0.0: удары на стыке
@@ -1908,10 +1940,11 @@ static void test35(void)
     CHECK(off_t1 == 5, "сц.35A: в сэмпл входа погасли все ноты боя: %d из 5", off_t1);   /* Gate 4: звучат все 5 */
     CHECK(off_t2 == 5, "сц.35A: в сэмпл выхода погасли 5 сквозных: %d", off_t2);
     g_g0 = 4.5;
-    expect_stroke("сц.35A после Thru", 120, CH5, 5, STRUM_DOWN, 4.5, 1);
-    expect_stroke("сц.35A после Thru", 120, CH5, 5, STRUM_UP, 5.5, 1);
+    expect_stroke("сц.35A после Thru", 120, CH5, 5, STRUM_DOWN, 4.5, 1.5);
+    /* этап 21: следующая точка — сетка 1/2: 5.5 ровно между 5 и 6, ничья — поздняя, 6.0 = отпускание: удара вверх нет */
+    CHECK(count_on(5.6, 8, 120) == 0, "сц.35A: после удара 4.5 до отпускания ударов нет (%d)", count_on(5.6, 8, 120));
     g_g0 = 0;
-    CHECK(count_on(0, 8, 120) == 28, "сц.35A: всего note-on %d, ждали 28", count_on(0, 8, 120));
+    CHECK(count_on(0, 8, 120) == 23, "сц.35A: всего note-on %d, ждали 23", count_on(0, 8, 120));
     check_pairs("сц.35A");
 
     /* B: в одном сэмпле. 0 — Thru вкл и note-on 60 (насквозь); 1 — 55 на; 2 — 55 отпущена, 64 нажата, Thru выкл:
@@ -2340,6 +2373,79 @@ static void test38(void)
     CHECK(len > 0 && strum_state_load(&pp, &r, big, len) && bank_eq(&r, &bk), "сц.38: номера переживают сохранение");
 }
 
+/* сц.39 (этап 21): ритм не сбивается. Смена слота посреди ноты: моменты на сетке, шаг рисунка — счётчик от нажатия %
+ * длина нового слота. Перескоки курсора посреди ноты (вперёд и назад, мимо сетки), пуск с другого места с нотой,
+ * догнанной в точке пуска (Live: note-on в точке старта, не на сетке), Division 1/8 со swing и 1/4T. */
+static void test39(void)
+{
+    printf("сц.39 смена слота и перескоки посреди ноты\n");
+    static hostsc h; static const int b256[] = { 256 }, bvar[] = { 100, 1, 512, 33, 256, 7 };
+    static const tseg t120[] = { { 0, 120, 120 } };
+    hev e[32]; int ne;
+    long long t[512]; int dir[512];
+
+    /* аккорд на 3-й доле (позиция 2.0), слот 1 → слот 2 на 5.3 (между ударами) → слот 8 на 9.5 (в сэмпле удара) */
+    memset(&h, 0, sizeof h); h.stop_from = h.stop_to = -1; h.jump_at = -1;
+    h.seg = t120; h.nseg = 1; h.blocks = bvar; h.nblocks = 6;
+    long long on = 48000, off = 14 * 24000 + 5000;
+    h.total = off + 48000; host_build(&h);
+    ne = chord_hev(e, on, off);
+    e[ne++] = (hev){ host_sample(5.3), STRUM_IN_PARAM, STRUM_I_SLOT, 1 };
+    e[ne++] = (hev){ host_sample(9.5), STRUM_IN_PARAM, STRUM_I_SLOT, 7 };
+    for (int a = 1; a < ne; ++a) { hev x = e[a]; int b = a; while (b > 0 && e[b - 1].t > x.t) { e[b] = e[b - 1]; --b; } e[b] = x; }
+    run_host(&h, e, ne, 2);
+    int ns = strokes(t, dir, 512), k = 0, bad = 0;
+    for (int j = 0; 2.0 + j * 0.5 < 14.2; ++j) {
+        double b = 2.0 + j * 0.5;
+        int sl = b < 5.3 ? 0 : b < 9.5 ? 1 : 7;
+        char c = PAT[sl][j % (int)strlen(PAT[sl])];
+        if (c == '-') continue;
+        long long want = host_sample(b);
+        if (k >= ns || llabs(t[k] - want) > 1 || dir[k] != (c == 'U' ? STRUM_UP : STRUM_DOWN))
+            if (bad++ < 5) printf("  сц.39 смена слота: шаг %d (%.2f, слот %d «%c») — удар %lld\n", j, b, sl + 1, c, k < ns ? t[k] : -1);
+        ++k;
+    }
+    CHECK(bad == 0 && k == ns, "сц.39 смена слота: ударов %d, ждали %d, не на месте %d", ns, k, bad);
+    check_pairs("сц.39 смена слота");
+
+    /* перескоки посреди ноты: вперёд 3.3 → 17.15, назад 3.3 → 0.83 (щелчок по таймлайну) — оба мимо сетки 1/4 */
+    memset(&h, 0, sizeof h); h.stop_from = h.stop_to = -1;
+    h.seg = t120; h.nseg = 1; h.blocks = b256; h.nblocks = 1;
+    h.jump_at = (long long)(3.3 * 24000); h.jump_to = 17.15;
+    h.total = 12 * 24000 + 48000; host_build(&h);
+    ne = chord_hev(e, 0, 12 * 24000);
+    run_host(&h, e, ne, 2);
+    grid_check("сц.39 перескок вперёд", 0, 12 * 24000, 0.5, 0);
+    h.jump_to = 0.83; host_build(&h);
+    run_host(&h, e, ne, 2);
+    grid_check("сц.39 перескок назад", 0, 12 * 24000, 0.5, 0);
+
+    /* стоп, курсор на 6.3, пуск: Live догоняет длинную ноту — note-on в точке пуска */
+    memset(&h, 0, sizeof h); h.stop_from = 0; h.stop_to = 24000; h.start_pos = 6.3; h.jump_at = -1;
+    h.seg = t120; h.nseg = 1; h.blocks = b256; h.nblocks = 1;
+    h.total = 10 * 24000; host_build(&h);
+    ne = chord_hev(e, 24000, 9 * 24000);
+    run_host(&h, e, ne, 2);
+    grid_check("сц.39 пуск с 6.3, нота догнана", 24000, 9 * 24000, 0.5, 0);
+
+    /* 1/8 со swing 50 и перескоком мимо сетки: оттяжка — у нечётных восьмых транспорта */
+    memset(&h, 0, sizeof h); h.stop_from = h.stop_to = -1;
+    h.seg = t120; h.nseg = 1; h.blocks = bvar; h.nblocks = 6;
+    h.jump_at = (long long)(2.6 * 24000); h.jump_to = 9.43;
+    h.total = 8 * 24000 + 48000; host_build(&h);
+    ne = 0;
+    e[ne++] = (hev){ 0, STRUM_IN_PARAM, STRUM_I_SWING, 50 };
+    ne += chord_hev(e + ne, 0, 8 * 24000);
+    run_host(&h, e, ne, 3);
+    grid_check("сц.39 1/8 swing 50, перескок", 0, 8 * 24000, 0.25, 50);
+
+    /* 1/4T (шаг 1/3 доли), перескок мимо сетки */
+    h.jump_to = 5.05; host_build(&h);
+    ne = chord_hev(e, 0, 8 * 24000);
+    run_host(&h, e, ne, 5);
+    grid_check("сц.39 1/4T, перескок", 0, 8 * 24000, 1 / 3.0, 0);
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -2351,7 +2457,7 @@ int main(void)
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
     test27(); test28(); test29(); test30(); test31(); test32();
-    test33(); test34(); test35(); test36(); test37(); test38();
+    test33(); test34(); test35(); test36(); test37(); test38(); test39();
     test_layout();
     CHECK(g_hit_bad == 0 && g_hit_ons > 1000, "записи ударов = выход: %d прогонов, не совпало %d, note-on %d", g_hit_runs, g_hit_bad, g_hit_ons);
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
