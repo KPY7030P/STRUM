@@ -499,40 +499,40 @@ static void t_param_cells(inst *x)
     /* этап 19: ячейка 6 / 12 струн (4, 25, 18, 16; этап 20 — слева), значок: три черты на фоне → щелчок → три пары черт в ячейке C_CELL,
      * жест; обратно */
     grab(x);
-    CHECK(pix(x, 20, 27) == 0x121110 && pix(x, 12, 33) == 0x9A9086 && pix(x, 12, 34) == 0x121110 && value(x, STRUM_P_TWELVE) == 0,
-          "6 струн: фон %06x, черта %06x", pix(x, 20, 27), pix(x, 12, 33));
+    CHECK(pix(x, 15, 27) == 0x121110 && pix(x, 12, 33) == 0x9A9086 && pix(x, 12, 34) == 0x121110 && value(x, STRUM_P_TWELVE) == 0,
+          "6 струн: фон %06x, черта %06x", pix(x, 15, 27), pix(x, 12, 33));
     click(x, 13, 33, 0);
     process(x->p, 64);
     c = gestures(STRUM_P_TWELVE);
     CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_TWELVE) == 1, "12 струн щелчком: %g (%d/%d)", value(x, STRUM_P_TWELVE), c.begin, c.end);
     grab(x);
-    CHECK(pix(x, 20, 27) == 0x201D1A && pix(x, 12, 32) == 0xECE4D8 && pix(x, 12, 34) == 0xECE4D8 && pix(x, 12, 33) == 0x201D1A && pix(x, 12, 36) == 0x201D1A,
-          "12 струн: ячейка %06x, пара %06x/%06x, зазор %06x", pix(x, 20, 27), pix(x, 12, 32), pix(x, 12, 34), pix(x, 12, 33));
+    CHECK(pix(x, 15, 27) == 0x201D1A && pix(x, 12, 32) == 0xECE4D8 && pix(x, 12, 34) == 0xECE4D8 && pix(x, 12, 33) == 0x201D1A && pix(x, 12, 36) == 0x201D1A,
+          "12 струн: ячейка %06x, пара %06x/%06x, зазор %06x", pix(x, 15, 27), pix(x, 12, 32), pix(x, 12, 34), pix(x, 12, 33));
     save_bmp("window-12-strings");
     reset_out();
     click(x, 13, 33, 0);
     process(x->p, 64);
     CHECK(value(x, STRUM_P_TWELVE) == 0 && gestures(STRUM_P_TWELVE).end == 1, "12 струн обратно: %g", value(x, STRUM_P_TWELVE));
     reset_out();
-    /* этап 23: Legato — кнопка 17×9 под кнопкой порядка (33, 35), значок «лесенка» 11×5 с (36, 37). Выкл: C_CELL, значок
+    /* этап 23: Legato — кнопка 16×16 справа в углу (35, 25; этап 22), значок «лесенка» 11×5 с (37, 30). Выкл: C_CELL, значок
      * C_LABEL → щелчок → залита C_TEXT, значок C_BG, жест; линия длины ноты на ленте: в Legato нота шага 0 нижней
      * струны кончается на следующей струне — середина шага на её линии пуста; обратно */
     grab(x);
     uint32_t gl = pix(x, LX_T + 101, 55);
-    CHECK(pix(x, 34, 36) == 0x201D1A && pix(x, 36, 37) == 0x9A9086 && pix(x, 36, 38) == 0x201D1A && value(x, STRUM_P_LEGATO) == 0,
-          "Legato выкл: подложка %06x, значок %06x", pix(x, 34, 36), pix(x, 36, 37));
-    click(x, 41, 39, 0);
+    CHECK(pix(x, 36, 26) == 0x201D1A && pix(x, 37, 30) == 0x9A9086 && pix(x, 37, 31) == 0x201D1A && value(x, STRUM_P_LEGATO) == 0,
+          "Legato выкл: подложка %06x, значок %06x", pix(x, 36, 26), pix(x, 37, 30));
+    click(x, 42, 32, 0);
     process(x->p, 64);
     c = gestures(STRUM_P_LEGATO);
     CHECK(c.begin == 1 && c.end == 1 && value(x, STRUM_P_LEGATO) == 1, "Legato щелчком: %g (%d/%d)", value(x, STRUM_P_LEGATO), c.begin, c.end);
     grab(x);
-    CHECK(pix(x, 34, 36) == 0xECE4D8 && pix(x, 36, 37) == 0x121110 && pix(x, 39, 38) == 0x121110,
-          "Legato вкл: подложка %06x, значок %06x", pix(x, 34, 36), pix(x, 36, 37));
+    CHECK(pix(x, 36, 26) == 0xECE4D8 && pix(x, 37, 30) == 0x121110 && pix(x, 40, 31) == 0x121110,
+          "Legato вкл: подложка %06x, значок %06x", pix(x, 36, 26), pix(x, 37, 30));
     CHECK(gl != pix(x, LX_T + 101, 55) && pix(x, LX_T + 101, 55) == pix(x, LX_T + 101, 57),
           "лента: в Legato линия Gate нижней струны не тянется через шаг (%06x → %06x)", gl, pix(x, LX_T + 101, 55));
     save_bmp("window-legato");
     reset_out();
-    click(x, 41, 39, 0);
+    click(x, 42, 32, 0);
     process(x->p, 64);
     CHECK(value(x, STRUM_P_LEGATO) == 0 && gestures(STRUM_P_LEGATO).end == 1, "Legato обратно: %g", value(x, STRUM_P_LEGATO));
     reset_out();
@@ -1012,6 +1012,90 @@ static bool area_has(inst *x, int x0, int y0, int w, int h, uint32_t c)
     for (int yy = y0; yy < y0 + h; ++yy) for (int xx = x0; xx < x0 + w; ++xx) if (pix(x, xx, yy) == c) return true;
     return false;
 }
+/* Этап 22: ноты на строках без ноты в аккорде — крестик #5C554D на квадратике #201D1A без рамки, сразу со сменой
+ * аккорда; правка на такой строке работает. */
+static bool row_has(inst *x, int row, uint32_t c) { return area_has(x, 52, lane_row_y(row) - 8, 404, 17, c); }
+static void t_dim_rows(inst *y)
+{
+    printf("21. крестики на строках без ноты (этап 22)\n");
+    static const int C3[3] = { 48, 52, 55 }, C4[4] = { 48, 52, 55, 60 }, C6[6] = { 40, 45, 50, 55, 59, 64 };
+    const int *ch[3] = { C3, C4, C6 }, cn[3] = { 3, 4, 6 };
+    /* шаг 1 (выбран) — вниз HI, шаг 2 — вверх MID */
+    const uint32_t full[2] = { 0xF0A040, 0x3A88A0 }, X = 0x5C554D, BOX = 0x201D1A;
+    for (int c = 0; c < 3; ++c) {
+        int n = cn[c];
+        for (int i = 0; i < n; ++i) push_note(true, 0, ch[c][i]);
+        long long t = g_core;
+        g_nons = 0;
+        live_until(y, t + 24000);
+        CHECK(g_nons > 0, "%d нот: удар вышел", n);
+        at_now(y, (double)g_ons[0].t + 1);            /* первая note-on нового аккорда — крестики уже по нему */
+        int bad_now = 0;
+        for (int r = 0; r < 6; ++r) bad_now += (r >= n) != row_has(y, r, X);
+        CHECK(bad_now == 0, "%d нот: крестики сразу в сэмпл удара (%d строк не так)", n, bad_now);
+        at_now(y, (double)t + 9000);                   /* удар погас, второй ещё не начался */
+        int bad = 0;
+        for (int r = 0; r < 6; ++r) {
+            bool d = r >= n;
+            bool ok = d ? !row_has(y, r, full[0]) && !row_has(y, r, full[1]) && row_has(y, r, X) && row_has(y, r, BOX)
+                        : row_has(y, r, full[0]) && row_has(y, r, full[1]) && !row_has(y, r, X);
+            if (!ok) { printf("    %d нот: строка %d %s\n", n, r + 1, d ? "без крестиков" : "с крестиком"); bad++; }
+            if (d) bad += !area_has(y, 6, lane_row_y(r) - 7, 36, 14, X);
+        }
+        CHECK(bad == 0, "%d нот: на строках %d-6 крестики, 1-%d — удары", n, n + 1, n);
+        char nm[32]; snprintf(nm, sizeof nm, "window-dim-%dnotes", n); save_bmp(nm);
+        if (n == 4) {                                  /* правка на строке без ноты: END удара шага 1 (строка 6) */
+            int px = -1;
+            for (int xx = 52; xx < 254 && px < 0; ++xx) if (pix(y, xx, lane_row_y(5)) == X) px = xx;
+            CHECK(px > 0, "4 ноты: крестик строки 6 найден");
+            read_state(y);
+            int sl = (int)g_pv.v[STRUM_I_SLOT]; double e0 = g_bank.slot[sl].step[0].st.end;
+            down(y, px, lane_row_y(5), 0);
+            move(y, px, lane_row_y(5) - 10, MK_LBUTTON);
+            grab(y);
+            CHECK(row_has(y, 5, full[0]), "тянут — на строке 6 этого шага столбик полным цветом");
+            up(y, px, lane_row_y(5) - 10);
+            live_block(y, 64);                         /* не process(): счётчик g_core идёт со счётчиком ядра */
+            read_state(y);
+            CHECK(g_bank.slot[sl].step[0].st.end != e0, "END правится на строке без ноты: %.1f -> %.1f", e0, g_bank.slot[sl].step[0].st.end);
+            at_now(y, (double)t + 9000);
+            CHECK(row_has(y, 5, X) && !row_has(y, 5, full[0]), "отпустили — снова крестик");
+            /* режим «1 2 3»: на строках 5-6 крестики вместо номеров, на 1-4 — номера */
+            click(y, 25, 32, 0);
+            at_now(y, (double)t + 9000);
+            CHECK(row_has(y, 5, X) && row_has(y, 4, X) && !row_has(y, 3, X), "порядок: крестики на строках без ноты");
+            save_bmp("window-dim-4notes-order");
+            click(y, 25, 32, 0);
+        }
+        for (int i = 0; i < n; ++i) push_note(false, 0, ch[c][i]);
+        live_block(y, 256);
+        live_until(y, g_core + 24000);
+    }
+    /* парковка этапа 20: STR HIGH (номера не трогали) на трезвучии — ядро играет все 3 ноты; лента раскладывает
+     * удар на 3 ноты, как ядро: столбики на строках 1-3 без крестиков «не играет», на 4-6 — крестики */
+    read_state(y);
+    int sl = (int)g_pv.v[STRUM_I_SLOT];
+    g_bank.slot[sl].step[0].str = STRUM_STR_HIGH;
+    g_slen = strum_state_save_view(&g_pv, &g_bank, &g_view, g_sbuf, sizeof g_sbuf);
+    CHECK(load_state(y), "STR HIGH: состояние загружено");
+    for (int i = 0; i < 3; ++i) push_note(true, 0, C3[i]);
+    long long t = g_core;
+    live_until(y, t + 24000);
+    at_now(y, (double)t + 9000);
+    int bad = 0;
+    for (int r = 0; r < 6; ++r) {
+        bool col0_bar = area_has(y, 52, lane_row_y(r) - 8, 202, 17, full[0]);
+        bool col0_x = area_has(y, 52, lane_row_y(r) - 8, 202, 17, 0x9A9086);
+        bool ok = r < 3 ? col0_bar && !col0_x : !col0_bar && row_has(y, r, X);
+        if (!ok) { printf("    STR HIGH, 3 ноты: строка %d — столбик %d, крестик «не играет» %d\n", r + 1, col0_bar, col0_x); bad++; }
+    }
+    CHECK(bad == 0, "STR HIGH на трезвучии: лента = ядро (играют строки 1-3)");
+    save_bmp("window-dim-3notes-str-high");
+    for (int i = 0; i < 3; ++i) push_note(false, 0, C3[i]);
+    live_block(y, 256);
+    live_until(y, g_core + 24000);
+}
+
 static void t_live(void)
 {
     printf("15. подсветка игры\n");
@@ -1091,6 +1175,7 @@ static void t_live(void)
     save_bmp("window-play-5notes");
     for (int i = 0; i < 5; ++i) push_note(false, 0, C5[i]);
     live_block(&y, 256);
+    t_dim_rows(&y);
     g_tempo = 120;
     close_inst(&y);
 }
@@ -1321,12 +1406,22 @@ static void t_order(inst *x)
     CHECK(g_bank.slot[0].step[0].type == STRUM_STEP_D && g_bank.slot[0].step[0].str == STRUM_STR_ALL && !g_bank.slot[0].step[0].pick,
           "слот 1, шаг 1: вниз по всем, номера не тронуты");
     grab(x);
-    CHECK(pix(x, 34, 26) == 0x201D1A && pix(x, 37, 26) == 0x9A9086 && pix(x, 55, 70) != 0x9A9086, "кнопка порядка выкл, значок #9A9086; у шага вниз по всем крестиков нет");
+    CHECK(pix(x, 19, 26) == 0x201D1A && pix(x, 21, 29) == 0x9A9086 && pix(x, 55, 70) != 0x9A9086, "кнопка порядка выкл, значок #9A9086; у шага вниз по всем крестиков нет");
     save_bmp("window-order-before");
-    click(x, 40, 29, 0);
+    click(x, 25, 32, 0);
     grab(x);
-    CHECK(pix(x, 34, 26) == 0xECE4D8 && pix(x, 37, 26) == 0x121110 && pix(x, 45, 28) == 0x121110 && pix(x, 51, 26) != 0xECE4D8,
-          "кнопка порядка вкл: заливка, значок цветом фона (1 — x 37, 3 — x 45): %06x", pix(x, 34, 26));
+    CHECK(pix(x, 19, 26) == 0xECE4D8 && pix(x, 21, 29) == 0x121110 && pix(x, 29, 31) == 0x121110 && pix(x, 34, 26) != 0xECE4D8,
+          "кнопка порядка вкл: заливка, значок цветом фона (1 — x 21, 3 — x 29): %06x", pix(x, 19, 26));
+    /* этап 22: три кнопки угла в ряд 16×16 (6 / 12 x 1, порядок x 18, Legato x 35; y 25…40) */
+    CHECK(pix(x, 18, 25) == 0xECE4D8 && pix(x, 33, 40) == 0xECE4D8 && pix(x, 34, 40) != 0xECE4D8 && pix(x, 33, 41) != 0xECE4D8 &&
+          pix(x, 17, 25) != 0xECE4D8 && pix(x, 35, 25) == 0x201D1A && pix(x, 50, 40) == 0x201D1A && pix(x, 51, 40) != 0x201D1A,
+          "кнопка порядка 16×16 между 6 / 12 и Legato: %06x %06x", pix(x, 33, 40), pix(x, 35, 25));
+    /* области нажатия без дыр: x 34 и x 18 — кнопка порядка */
+    click(x, 34, 44, 0); grab(x);
+    CHECK(pix(x, 19, 26) == 0x201D1A, "x 34 — кнопка порядка (выключилась)");
+    click(x, 18, 24, 0); grab(x);
+    CHECK(pix(x, 19, 26) == 0xECE4D8, "x 18 — кнопка порядка (включилась)");
+    save_bmp("window-corner-buttons");
     CHECK(pix(x, 148, 47) == 0x201D1A && pix(x, 158, 57) == 0x201D1A && pix(x, 147, 52) != 0x201D1A,
           "окошко 11×11 на струне 6 шага 1: %06x %06x", pix(x, 148, 47), pix(x, 158, 57));
     CHECK(pix(x, 351, 138) == 0x201D1A, "окошко шага 2 (вверх) на струне 1: %06x", pix(x, 351, 138));
@@ -1359,13 +1454,13 @@ static void t_order(inst *x)
     int m = strum_step_layout(&g_bank.slot[0].step[0], 6, 0.002, 0.475, 0.5, NULL, NULL, str, off, vel, &nl);
     CHECK(m == 4 && str[0] == 0 && str[1] == 3 && str[2] == 4 && str[3] == 5, "ядро играет бас, 3, 2, 1: m %d", m);
     grab(x);
-    CHECK(pix(x, 153, 70) == 0x5C554D && pix(x, 148, 65) == 0x4A443D, "номер 0 в окошке — крестик, рамка: %06x", pix(x, 153, 70));
+    CHECK(pix(x, 153, 70) == 0x5C554D && pix(x, 148, 65) != 0x4A443D, "номер 0 в окошке — крестик без рамки (этап 22): %06x", pix(x, 153, 70));
     save_bmp("window-order-edit");
     /* обычный режим: крестики у струн 5 и 4, номера на столбиках */
-    click(x, 40, 29, 0);
+    click(x, 25, 32, 0);
     move(x, 470, 230, 0);
     grab(x);
-    CHECK(pix(x, 34, 26) == 0x201D1A, "кнопка порядка выкл");
+    CHECK(pix(x, 19, 26) == 0x201D1A, "кнопка порядка выкл");
     CHECK(pix(x, 55, 70) == 0x9A9086 && pix(x, 55, 88) == 0x9A9086 && pix(x, 53, 68) == 0x9A9086 && pix(x, 55, 52) != 0x9A9086,
           "крестик 5×5 у струн с номером 0: %06x %06x", pix(x, 55, 70), pix(x, 55, 88));
     strum_step_layout(&g_bank.slot[0].step[0], 6, 0.002, 0.95 * 0.5, 0.5, NULL, NULL, str, off, vel, &nl);
@@ -1377,14 +1472,14 @@ static void t_order(inst *x)
     CHECK(lab == 0, "у шага с порядком по умолчанию номеров нет: %d px", lab);
     save_bmp("window-order-labels");
     /* назад к умолчанию: двойные щелчки — pick снова 0 */
-    click(x, 40, 29, 0);
+    click(x, 25, 32, 0);
     for (int i = 0; i < 6; ++i) dblclick(x, 153, 52 + 18 * i);
     read_state(x);
     CHECK(!g_bank.slot[0].step[0].pick, "все номера по умолчанию — порядок снова «не тронут»");
     wheel(x, 153, 142, 1);                              /* струна 1 шага вниз — номер 6: колесо вверх не двигает */
     read_state(x);
     CHECK(!g_bank.slot[0].step[0].pick && g_bank.slot[0].step[1].str == STRUM_STR_HIGH, "колесо у 6: не больше 6");
-    click(x, 40, 29, 0);
+    click(x, 25, 32, 0);
     process(x->p, 64);
 }
 
