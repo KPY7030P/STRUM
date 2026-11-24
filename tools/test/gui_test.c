@@ -78,9 +78,10 @@ static void process(const clap_plugin_t *p, uint32_t frames)
     clap_event_transport_t tr;
     memset(&tr, 0, sizeof tr);
     tr.header.size = sizeof tr; tr.header.type = CLAP_EVENT_TRANSPORT; tr.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
-    tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE;
+    /* без позиции транспорта: удары идут от нажатия по темпу (с этапа 21 при позиции они встают на сетку
+     * транспорта, а нажатия теста стоят где придётся; сетку проверяют core_test и clap_host) */
+    tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_IS_PLAYING;
     tr.tempo = g_tempo;
-    tr.song_pos_beats = (clap_beattime)llround((double)g_pos / 48000.0 * g_tempo / 60.0 * CLAP_BEATTIME_FACTOR);
     clap_process_t pr;
     memset(&pr, 0, sizeof pr);
     pr.steady_time = g_pos; pr.frames_count = frames; pr.transport = &tr;
