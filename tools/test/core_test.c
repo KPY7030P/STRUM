@@ -2471,6 +2471,8 @@ static void test39(void)
     ne = chord_hev(e, 0, 8 * 24000);
     run_host(&h, e, ne, 5);
     grid_check("сц.39 1/4T, перескок", 0, 8 * 24000, 1 / 3.0, 0);
+}
+
 /* ---------- сц.40 Legato (этап 23) ---------- */
 static bool is_on_at(long long t, int not_i)   /* note-on другой ноты в сэмпл t */
 {
