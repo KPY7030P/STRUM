@@ -218,9 +218,10 @@ def simulate(quant=None):
             grp = list(range(len(play)))
         else:                   # этап 20: номера порядка — играют струны с номером > 0, по номеру; равные — вместе
             way = range(n - 1, -1, -1) if typ == 'U' else range(n)
-            idx = [i for r in range(1, 7) for i in way if int(od[i]) == r]
+            no = S.ord_map(od, n)               # этап 24: аккорд меньше 6 нот
+            idx = [i for r in range(1, 7) for i in way if no[i] == r]
             play = [chord[i] for i in idx]
-            rs = [int(od[i]) for i in idx]
+            rs = [no[i] for i in idx]
             grp = rs
             mn, mx = (rs[0], rs[-1]) if rs else (1, 1)
             xs = [r - mn for r in rs] if typ == 'X' else [(r - mn) / (mx - mn) if mx > mn else 0.0 for r in rs]

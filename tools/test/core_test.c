@@ -2338,13 +2338,12 @@ static void test38(void)
     check_pairs("сц.38 12 струн");
 
     /* Номера по умолчанию звучат как направление и STR: раскладка с pick 1 = раскладка с pick 0 — на образце из
-     * 6 струн и на аккордах из 1-6 нот у STR ALL, LOW (у HIGH — только 6 нот: номера стоят на струнах образца). */
+     * 6 струн и на аккордах из 1-6 нот у всех STR (этап 24: номера ложатся на ноты аккорда). */
     bool same = true;
     double bpms = 120 / 60000.0;
     for (int t = 0; t < 3; ++t)
         for (int sr = 0; sr < STRUM_STR_N; ++sr)
             for (int nn = 1; nn <= 6; ++nn) {
-                if (sr == STRUM_STR_HIGH && nn < 6) continue;
                 strum_step p0 = strum_step_default(t); p0.str = sr; p0.st.shape = -37; p0.st.time = 61;
                 strum_step p1 = p0; p1.pick = 1; strum_step_default_ord(&p0, p1.ord);
                 int s0[6], s1[6]; double o0[6], o1[6], l0, l1; float v0[6], v1[6];
@@ -2622,6 +2621,65 @@ static void test40(void)
     CHECK(!strcmp(txt, "On") && strum_param_from_text(STRUM_I_LEGATO, "Off", &tv) && tv == 0, "сц.40: текст Legato «%s»", txt);
 }
 
+/* Этап 24: номера 6 струн на аккорде меньше 6 нот — шаг не молчит. */
+static bool ord_is(const char *ord, int n, const char *want, const char *live)
+{
+    uint8_t o[6], no[6]; int src[6]; bool lv[6] = { false };
+    for (int i = 0; i < 6; ++i) o[i] = (uint8_t)(ord[i] - '0');
+    strum_ord_map(o, n, no, src);
+    for (int i = 0; i < n; ++i) if (src[i] >= 0) lv[src[i]] = true;
+    bool ok = true;
+    for (int i = 0; i < 6; ++i) ok &= (i < n ? no[i] == want[i] - '0' : no[i] == 0) && lv[i] == (live[i] == '1');
+    if (!ok) printf("  %s на %d нотах: %d%d%d%d%d%d\n", ord, n, no[0], no[1], no[2], no[3], no[4], no[5]);
+    return ok;
+}
+static void test41(void)
+{
+    printf("сц.41 номера порядка на аккорде меньше 6 нот\n");
+    /* раскладка: струны 1-3 снизу — на нижние ноты, 4-6 — на верхние; нота — меньший номер; выпавшие номера сжимаются */
+    CHECK(ord_is("000123", 3, "123", "000111"), "сц.41: вниз по верхним на трезвучии — все 3 ноты");
+    CHECK(ord_is("000321", 3, "321", "000111"), "сц.41: вверх по верхним на трезвучии — все 3 ноты");
+    CHECK(ord_is("000321", 4, "0321", "000111"), "сц.41: вверх по верхним на 4 нотах — верхние 3");
+    CHECK(ord_is("123000", 4, "1230", "111000"), "сц.41: вниз по нижним на 4 нотах — нижние 3");
+    CHECK(ord_is("123456", 4, "1234", "111001"), "сц.41: вниз все на 4 нотах — 1 2 3 4, номера 4 и 5 выпали");
+    CHECK(ord_is("654321", 4, "4321", "100111"), "сц.41: вверх все на 4 нотах — 4 3 2 1");
+    CHECK(ord_is("123456", 5, "12345", "111011"), "сц.41: вниз все на 5 нотах");
+    CHECK(ord_is("100204", 4, "1204", "100101"), "сц.41: пропуск номера 3 (нет ни на одной струне) — пауза остаётся");
+    CHECK(ord_is("123456", 1, "1", "100000"), "сц.41: одна нота — меньший номер");
+    CHECK(ord_is("100234", 6, "100234", "100111"), "сц.41: 6 нот — как есть");
+
+    /* через ядро: шаг 2 слота 7 (вверх по верхним) после правки номера (pick 1) на трезвучии и на 4 нотах */
+    static strum_bank bk; bk = strum_factory_bank;
+    strum_pattern *pt = &bk.slot[0];
+    pt->len = 2;
+    pt->step[0] = pick_step(STRUM_STEP_U, 100, 0, "000321");
+    pt->step[1] = pick_step(STRUM_STEP_D, 100, 0, "000123");
+    static const int C3[3] = { 48, 52, 55 }, C4[4] = { 48, 52, 55, 60 };
+    for (int c = 0; c < 2; ++c) {
+        const int *k = c ? C4 : C3; int nk = c ? 4 : 3;
+        ev e[12]; int n = chord_evs(e, 0, k, nk, 0, 1, 0);
+        scen s; scen_init(&s, 120, e, n, 2); scen_param(&s, STRUM_P_DIVISION, 2); s.bank = &bk;
+        compare_blocks("сц.41", &s);
+        run(&s);
+        const char *w = c ? "сц.41 4 ноты" : "сц.41 трезвучие";
+        /* вверх: верхняя нота первой, третья сверху — через TIME; вниз — наоборот */
+        expect_pick(w, k[nk - 1], &pt->step[0], 0, 0.5, 0); expect_pick(w, k[nk - 2], &pt->step[0], 0, 0.5, 0.5);
+        expect_pick(w, k[nk - 3], &pt->step[0], 0, 0.5, 1);
+        expect_pick(w, k[nk - 3], &pt->step[1], 0.5, 0.5, 0); expect_pick(w, k[nk - 1], &pt->step[1], 0.5, 0.5, 1);
+        CHECK(count_on(0, 0.5, 120) == 3 && count_on(0.5, 1.0, 120) == 3, "%s: по 3 ноты в ударе (%d, %d)", w,
+              count_on(0, 0.5, 120), count_on(0.5, 1.0, 120));
+        check_pairs(w);
+        /* Legato (этап 23): группы — номера нот на этом аккорде, а не сырые номера струн (у нот трезвучия струны 1-3
+         * с номером 0): каждая нота гаснет на следующей */
+        scen_param(&s, STRUM_P_LEGATO, 1);
+        run(&s);
+        char wl[48]; snprintf(wl, sizeof wl, "%s, Legato", w);
+        check_pairs(wl);
+        long long end[] = { smp(1.0) };
+        legato_line(wl, 0, smp(1.0), end, 1);
+    }
+}
+
 int main(void)
 {
     /* g_g0 = 0 везде, кроме сц.2 и сц.12 (там он ставится сам) */
@@ -2633,7 +2691,7 @@ int main(void)
     test17(); test18(); test19(0); test19(1); test20(); test21(); test22();
     test23(); test24(); test25(); test26();
     test27(); test28(); test29(); test30(); test31(); test32();
-    test33(); test34(); test35(); test36(); test37(); test38(); test39(); test40();
+    test33(); test34(); test35(); test36(); test37(); test38(); test39(); test40(); test41();
     test_layout();
     CHECK(g_hit_bad == 0 && g_hit_ons > 1000, "записи ударов = выход: %d прогонов, не совпало %d, note-on %d", g_hit_runs, g_hit_bad, g_hit_ons);
     printf("\ncore_test: %d проверок, %s\n", g_checks, g_fail ? "ЕСТЬ ОШИБКИ" : "всё прошло");
