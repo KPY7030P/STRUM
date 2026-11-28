@@ -29,6 +29,7 @@ static double step_field(const strum_step *s, uint32_t f)
     case STRUM_SF_START: return s->st.start;
     case STRUM_SF_END:   return s->st.end;
     case STRUM_SF_PICK:  return s->pick;
+    case STRUM_SF_PALM:  return s->palm;
     default:             return f >= STRUM_SF_ORD1 && f <= STRUM_SF_ORD6 ? s->ord[f - STRUM_SF_ORD1] : 0;
     }
 }
@@ -47,6 +48,7 @@ static void set_step_field(strum_step *s, uint32_t f, double v)
     case STRUM_SF_START: s->st.start = clampd(v, 0, 127, s->st.start); break;
     case STRUM_SF_END:   s->st.end = clampd(v, 0, 127, s->st.end); break;
     case STRUM_SF_PICK:  s->pick = clampi(v, 0, 1, s->pick); break;
+    case STRUM_SF_PALM:  s->palm = clampi(v, 0, 1, s->palm); break;
     default:                                               /* неизвестное поле пропускается */
         if (f >= STRUM_SF_ORD1 && f <= STRUM_SF_ORD6)
             s->ord[f - STRUM_SF_ORD1] = (uint8_t)clampi(v, 0, STRUM_ORD_MAX, s->ord[f - STRUM_SF_ORD1]);
@@ -74,7 +76,8 @@ static uint8_t *write_bank_block(uint8_t *q, const strum_bank *b)
             static const uint32_t k_fields[STRUM_SF_N] = { STRUM_SF_TYPE, STRUM_SF_STR, STRUM_SF_TIME, STRUM_SF_SHAPE,
                                                             STRUM_SF_START, STRUM_SF_END, STRUM_SF_PICK,
                                                             STRUM_SF_ORD1, STRUM_SF_ORD1 + 1, STRUM_SF_ORD1 + 2,
-                                                            STRUM_SF_ORD1 + 3, STRUM_SF_ORD1 + 4, STRUM_SF_ORD6 };
+                                                            STRUM_SF_ORD1 + 3, STRUM_SF_ORD1 + 4, STRUM_SF_ORD6,
+                                                            STRUM_SF_PALM };
             put32(q, STRUM_SF_N);
             q += 4;
             for (int i = 0; i < STRUM_SF_N; ++i, q += 12) {

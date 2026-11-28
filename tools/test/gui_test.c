@@ -305,13 +305,13 @@ static int cy(box b) { return b.y + b.h / 2; }
 static const int k_tab_x[3] = { 20, 70, 115 };    /* ярлыки CHORD, STROKE, FEEL */
 
 /* Параметры вкладки по порядку окна, которые есть в таблице (как layout_cells). */
-static const uint32_t k_chord[] = { 20, 21, 22, 23, 24, 25, STRUM_P_CHORD_CHANGE };
+static const uint32_t k_chord[] = { 20, 21, 22, 23, 24, 30, 25, STRUM_P_CHORD_CHANGE };   /* 30 — LOW (этап 27) */
 static const uint32_t k_feel[] = { STRUM_P_SWING, STRUM_P_HUM_T, STRUM_P_HUM_V, 19, STRUM_P_GATE, STRUM_P_CHORD_WINDOW, STRUM_P_FOLLOW };
 static int tab_ids(int tab, uint32_t *out)
 {
     const uint32_t *ids = tab == 0 ? k_chord : k_feel;
-    int n = 0;
-    for (int i = 0; i < 7; ++i) if (strum_param_index(ids[i]) >= 0) out[n++] = ids[i];
+    int n = 0, nn = tab == 0 ? 8 : 7;
+    for (int i = 0; i < nn; ++i) if (strum_param_index(ids[i]) >= 0) out[n++] = ids[i];
     return n;
 }
 
@@ -410,7 +410,7 @@ static void t_param_cells(inst *x)
             box b = cell_box(i, n);
             /* CHORD: TYPE живая при MODE TYPE, KEY и SCALE — при SCALE, VOICE — при MODE не OFF (ui-concept 3.2).
              * Сначала — что тусклая ячейка не реагирует, потом нужный MODE от хоста. */
-            int need = ids[i] == 21 ? 1 : (ids[i] == 22 || ids[i] == 23 || ids[i] == 24) ? 2 : -1;
+            int need = ids[i] == 21 ? 1 : (ids[i] == 22 || ids[i] == 23 || ids[i] == 24 || ids[i] == 30) ? 2 : -1;
             if (need > 0) {
                 push_param(20, 0); process(x->p, 64); timer(x);
                 reset_out();
@@ -418,6 +418,14 @@ static void t_param_cells(inst *x)
                 process(x->p, 64);
                 CHECK(any_gestures() == 0, "%s при MODE OFF тусклая: %d жестов", d->name, any_gestures());
                 push_param(20, need); process(x->p, 64); timer(x);
+            }
+            if (ids[i] == 30) {                    /* этап 27: LOW живая только при VOICE PWR / PWR2 */
+                push_param(24, 0); process(x->p, 64); timer(x);
+                reset_out();
+                click(x, cx(b), cy(b), 0);
+                process(x->p, 64);
+                CHECK(any_gestures() == 0, "LOW при VOICE GTR тусклая: %d жестов", any_gestures());
+                push_param(24, 2); process(x->p, 64); timer(x);
             }
             if (ids[i] == STRUM_P_GATE) {          /* этап 23: при Legato GATE тусклая и не правится */
                 push_param(STRUM_P_LEGATO, 1); process(x->p, 64); timer(x);
@@ -598,7 +606,7 @@ static void t_stroke_edit(inst *x)
     CHECK(first_stroke(x, a) == 6, "удар до правки");
     int d0 = g_dirty;
     reset_out();
-    box tb = cell_box(0, 6);                        /* TIME выбранного шага 1 (удар вниз) */
+    box tb = cell_box(0, 7);                        /* TIME выбранного шага 1 (удар вниз) */
     drag(x, cx(tb), cy(tb), 30);
     CHECK(read_state(x) && g_bank.slot[0].step[0].st.time == 34, "TIME 19 + 15 %%: %g", g_bank.slot[0].step[0].st.time);
     CHECK(g_dirty - d0 == 1, "mark_dirty на жест: %d", g_dirty - d0);
@@ -618,7 +626,7 @@ static void t_link(inst *x)
     click(x, 164 + 18 + 8, 12, 0);                  /* слот 2: D - D U - U D U */
     process(x->p, 64);
     click(x, 52 + 2, 100, 0);                       /* шаг 1 (вниз) */
-    box sb = cell_box(2, 6), lb = cell_box(5, 6);   /* START, LINK */
+    box sb = cell_box(2, 7), lb = cell_box(6, 7);   /* START, LINK */
     drag(x, cx(sb), cy(sb), 20);                    /* +10 */
     read_state(x);
     const strum_pattern *pt = &g_bank.slot[1];
@@ -663,7 +671,7 @@ static void t_icons(inst *x)
     read_state(x);
     CHECK(g_view.sel == 1 && g_view.tab == STRUM_TAB_STROKE, "шаг 2 выбран: %d", g_view.sel);
     /* STR = HIGH, потом смена типа: STR остаётся */
-    box strb = cell_box(4, 6);
+    box strb = cell_box(4, 7);
     click(x, cx(strb), cy(strb), 0); click(x, cx(strb), cy(strb), 0);
     int d0 = g_dirty;
     click(x, 52 + 202 + 4, 32, 0);                  /* повторный — вверх → глушение */
@@ -690,6 +698,43 @@ static void t_icons(inst *x)
     read_state(x);
     CHECK(g_bank.slot[0].len == 2 && g_bank.slot[0].step[1].type == STRUM_STEP_U && g_bank.slot[0].step[1].str == STRUM_STR_HIGH,
           "+ вернул шаг 2 как был");
+    /* этап 27: PALM — 7-я ячейка STROKE у D и U (перед LINK); щелчок вкл/выкл, mark_dirty; значок шага в шапке —
+     * черта-ладонь 9 px на y 27, под ней пусто (у обычной стрелки вверх на y 27 — только острие) */
+    {
+        box pb = cell_box(5, 7);
+        read_state(x);
+        if (g_view.sel != 1) click(x, 52 + 202 + 4, 32, 0);   /* выбрать шаг 2 (вверх), тип не меняя */
+        read_state(x);
+        CHECK(g_view.sel == 1 && g_bank.slot[0].step[1].type == STRUM_STEP_U, "PALM: выбран шаг 2 вверх");
+        grab(x);
+        /* ячейка шапки выбранного шага залита HI, значок — цветом фона: считаем фон внутри заливки (ряд 29 — её края) */
+        int x0 = 258, x1 = 258;
+        while (x0 > 52 && pix(x, x0 - 1, 33) != 0x121110) --x0;
+        while (x1 < 470 && pix(x, x1 + 1, 33) != 0x121110) ++x1;
+        int row27 = 0, row28 = 0;
+        for (int xx = x0; xx <= x1; ++xx) { row27 += pix(x, xx, 27) == 0x121110; row28 += pix(x, xx, 28) == 0x121110; }
+        CHECK(row27 == 1 && row28 == 3, "шаг 2 без ладони: стрелка вверх, острие на y 27 (%d, %d)", row27, row28);
+        d0 = g_dirty;
+        click(x, cx(pb), cy(pb), 0);
+        read_state(x);
+        CHECK(g_bank.slot[0].step[1].palm == 1 && g_dirty - d0 == 1, "PALM вкл: palm %d, mark_dirty %d",
+              g_bank.slot[0].step[1].palm, g_dirty - d0);
+        grab(x);
+        row27 = row28 = 0;
+        for (int xx = x0; xx <= x1; ++xx) { row27 += pix(x, xx, 27) == 0x121110; row28 += pix(x, xx, 28) == 0x121110; }
+        CHECK(row27 == 9 && row28 == 0, "значок ладони: черта 9 px на y 27, пусто на y 28 (%d, %d)", row27, row28);
+        save_bmp("window-palm");
+        click(x, 52 + 202 + 4, 32, 0);              /* вверх → глушение: у X ячейки PALM нет, флаг остаётся */
+        read_state(x);
+        CHECK(g_bank.slot[0].step[1].type == STRUM_STEP_X && g_bank.slot[0].step[1].palm == 1, "у X флаг ладони хранится");
+        click(x, 52 + 202 + 4, 32, 0); click(x, 52 + 202 + 4, 32, 0); click(x, 52 + 202 + 4, 32, 0);
+        click(x, cx(pb), cy(pb), 0);
+        read_state(x);
+        CHECK(g_bank.slot[0].step[1].type == STRUM_STEP_U && g_bank.slot[0].step[1].palm == 0, "PALM выкл: %d", g_bank.slot[0].step[1].palm);
+        click(x, 152, 32, 0);                       /* снова шаг 1, как ждут следующие тесты */
+        read_state(x);
+        CHECK(g_view.sel == 0 && g_bank.slot[0].step[0].type == STRUM_STEP_D, "шаг 1 снова выбран");
+    }
     for (int i = 0; i < 20; ++i) click(x, 474, 44, 0);
     read_state(x);
     CHECK(g_bank.slot[0].len == 16, "длина не больше 16: %d", g_bank.slot[0].len);
@@ -760,7 +805,7 @@ static void t_formula(inst *x)
 static void t_entry(inst *x)
 {
     printf("9. ввод числа\n");
-    box tb = cell_box(0, 6);
+    box tb = cell_box(0, 7);
     rclick(x, cx(tb), cy(tb));
     keys(x, "50");
     grab(x);
@@ -798,7 +843,7 @@ static void t_view(inst *x)
     int d0 = g_dirty;
     click(x, k_tab_x[2], 160, 0);                   /* FEEL */
     click(x, k_tab_x[1], 160, 0); click(x, 52 + 202 + 4, 100, 0);   /* шаг 2 на ленте → STROKE */
-    box lb = cell_box(5, 6);
+    box lb = cell_box(6, 7);
     click(x, cx(lb), cy(lb), 0);                    /* LINK OFF */
     click(x, k_tab_x[2], 160, 0);                   /* FEEL */
     CHECK(g_dirty == d0, "смена вида не зовёт mark_dirty: %d", g_dirty - d0);
@@ -851,7 +896,7 @@ static void t_life(void)
     click(&x, k_tab_x[1], 160, 0);
     read_state(&x);
     size_t saved = g_slen;
-    box tb = cell_box(0, 6);
+    box tb = cell_box(0, 7);
     down(&x, cx(tb), cy(tb), 0); move(&x, cx(tb), cy(tb) - 10, MK_LBUTTON);
     g_slen = saved;
     load_state(&x);                                 /* без тика таймера: движение мыши сразу после load */
@@ -897,7 +942,7 @@ static void t_threads(void)
     open_window(&x, 1);
     click(&x, k_tab_x[2], 160, 0);
     uint32_t ids[8]; int n = tab_ids(2, ids);
-    box b = cell_box(0, n), tb = cell_box(0, 6);
+    box b = cell_box(0, n), tb = cell_box(0, 7);
     click(&x, k_tab_x[1], 160, 0);                 /* STROKE: в цикле FEEL ↔ STROKE */
     reset_out();
     g_stop = 0;
@@ -1154,6 +1199,38 @@ static void t_small_chords(inst *y)
     }
 }
 
+/* Этап 27: VOICE PWR — одна клавиша C при MODE TYPE (MAJ) даёт пауэр-аккорд C G C (48 55 60): удары на строках 1-3,
+ * на 4-6 — крестики, как у трезвучия (этап 22). Ячейка VOICE показывает PWR (снимок). */
+static void t_pwr_rows(inst *y)
+{
+    printf("23. VOICE PWR: пауэр-аккорд на трёх нижних строках (этап 27)\n");
+    const uint32_t X = 0x5C554D;
+    push_param(STRUM_P_CHORD_MODE, 1); push_param(STRUM_P_VOICE, 2);
+    live_block(y, 64);
+    push_note(true, 0, 48);
+    long long t = g_core;
+    g_nons = 0;
+    live_until(y, t + 24000);
+    int c48 = 0, c55 = 0, c60 = 0, other = 0;
+    for (int i = 0; i < g_nons; ++i) {
+        int k = g_ons[i].key;
+        if (k == 48) ++c48; else if (k == 55) ++c55; else if (k == 60) ++c60; else ++other;
+    }
+    CHECK(c48 > 1 && abs(c55 - c48) <= 1 && abs(c60 - c48) <= 1 && other == 0, "PWR от C: 48 %d, 55 %d, 60 %d, других %d",
+          c48, c55, c60, other);   /* окно может обрезать последний удар */
+    at_now(y, (double)t + 9000);
+    int bad = 0;
+    for (int r = 0; r < 6; ++r) bad += (r >= 3) != row_has(y, r, X);
+    CHECK(bad == 0, "PWR: крестики на строках 4-6, удары на 1-3 (%d строк не так)", bad);
+    click(y, k_tab_x[0], 160, 0);                      /* вкладка CHORD: ячейка VOICE = PWR */
+    grab(y);
+    save_bmp("window-pwr");
+    push_note(false, 0, 48);
+    push_param(STRUM_P_CHORD_MODE, 0); push_param(STRUM_P_VOICE, 0);
+    live_block(y, 256);
+    live_until(y, g_core + 24000);
+}
+
 static void t_live(void)
 {
     printf("15. подсветка игры\n");
@@ -1235,6 +1312,7 @@ static void t_live(void)
     live_block(&y, 256);
     t_dim_rows(&y);
     t_small_chords(&y);
+    t_pwr_rows(&y);
     g_tempo = 120;
     close_inst(&y);
 }
@@ -1313,13 +1391,13 @@ static void t_lane(inst *x)
     click(x, px, py, 0);                            /* щелчок без сдвига — только выбор, банк цел */
     read_state(x);
     CHECK(g_view.sel == 2 && g_view.tab == 1 && !memcmp(&g_bank.slot[1], &pt, sizeof pt), "щелчок по ленте: шаг 3, STROKE");
-    same_as_cell(x, px, py, 0, -20, 2, 6, -20, -1, 0, "START");
+    same_as_cell(x, px, py, 0, -20, 2, 7, -20, -1, 0, "START");
     CHECK(g_bank.slot[1].step[2].st.start == pt.step[2].st.start - 10 && g_bank.slot[1].step[0].st.start == pt.step[0].st.start - 10 &&
           g_bank.slot[1].step[3].st.start == pt.step[3].st.start, "START −10 у ударов вниз, вверх не тронут: %g", g_bank.slot[1].step[2].st.start);
     /* END: последняя струна шага 4 (вверх) вниз на 30 px = −15 */
     pt = g_bank.slot[1];
     note_at(&pt, 3, -1, &px, &py);
-    same_as_cell(x, px, py, 0, -30, 3, 6, -30, -1, 0, "END");
+    same_as_cell(x, px, py, 0, -30, 3, 7, -30, -1, 0, "END");
     CHECK(g_bank.slot[1].step[3].st.end == pt.step[3].st.end - 15 && g_bank.slot[1].step[5].st.end == pt.step[5].st.end - 15,
           "END −15 у ударов вверх: %g", g_bank.slot[1].step[3].st.end);
     /* середина шага 1: вверх-вниз — SHAPE, влево-вправо — TIME (последняя нота за мышью: % окна на 1 px), одной
@@ -1327,28 +1405,28 @@ static void t_lane(inst *x)
     pt = g_bank.slot[1];
     note_at(&pt, 0, 0, &px, &py); note_at(&pt, 0, -1, &qx, &qy);
     int mx = (px + qx) / 2, my = 52 + 18 * 2 + 9;
-    same_as_cell(x, mx, my, 0, 25, 1, 6, 25, -1, 0, "SHAPE");
+    same_as_cell(x, mx, my, 0, 25, 1, 7, 25, -1, 0, "SHAPE");
     CHECK(g_bank.slot[1].step[0].st.shape == pt.step[0].st.shape + 25 && g_bank.slot[1].step[0].st.time == pt.step[0].st.time,
           "SHAPE +25, TIME тот же: %g %g", g_bank.slot[1].step[0].st.shape, g_bank.slot[1].step[0].st.time);
     pt = g_bank.slot[1];
     note_at(&pt, 0, 0, &px, &py); note_at(&pt, 0, -1, &qx, &qy);
     mx = (px + qx) / 2;
     int tdy = time_cell_dy(pt.len, 10);
-    same_as_cell(x, mx, my, 10, 0, 0, 6, tdy, -1, 0, "TIME");
+    same_as_cell(x, mx, my, 10, 0, 0, 7, tdy, -1, 0, "TIME");
     CHECK(g_bank.slot[1].step[0].st.time == pt.step[0].st.time + tdy * 0.5 && g_bank.slot[1].step[6].st.time == pt.step[6].st.time + tdy * 0.5 &&
           g_bank.slot[1].step[0].st.shape == pt.step[0].st.shape && tdy > 0, "TIME +%g %% у ударов вниз, SHAPE тот же: %g",
           tdy * 0.5, g_bank.slot[1].step[0].st.time);
     pt = g_bank.slot[1];
     note_at(&pt, 0, 0, &px, &py); note_at(&pt, 0, -1, &qx, &qy);
     mx = (px + qx) / 2;
-    same_as_cell(x, mx, my, -4, -10, 1, 6, -10, 0, time_cell_dy(pt.len, -4), "SHAPE и TIME вместе");
+    same_as_cell(x, mx, my, -4, -10, 1, 7, -10, 0, time_cell_dy(pt.len, -4), "SHAPE и TIME вместе");
     /* кадр во время протяжки: подвал — оба значения, ячейки в рамке */
     pt = g_bank.slot[1];
     note_at(&pt, 0, 0, &px, &py); note_at(&pt, 0, -1, &qx, &qy);
     mx = (px + qx) / 2;
     down(x, mx, my, 0); move(x, mx + 30, my - 20, MK_LBUTTON);
     grab(x); save_bmp("window-lane-drag");
-    CHECK(pix(x, cell_box(0, 6).x, 174) == 0xF0A040 && pix(x, cell_box(1, 6).x, 174) == 0xF0A040, "рамки TIME и SHAPE при протяжке");
+    CHECK(pix(x, cell_box(0, 7).x, 174) == 0xF0A040 && pix(x, cell_box(1, 7).x, 174) == 0xF0A040, "рамки TIME и SHAPE при протяжке");
     up(x, mx + 30, my - 20);
     /* двойной щелчок по середине — SHAPE и TIME по умолчанию (у всех ударов вниз — тем же сдвигом) */
     read_state(x); pt = g_bank.slot[1];
@@ -1367,17 +1445,17 @@ static void t_lane(inst *x)
     CHECK(g_view.sel == 1 && !memcmp(&keep, &g_bank, sizeof keep), "пауза: протяжка только выбирает шаг");
     /* LINK OFF: только свой удар */
     click(x, 52 + 2, 100, 0);                       /* шаг 1: у паузы ячеек нет */
-    click(x, cx(cell_box(5, 6)), cy(cell_box(5, 6)), 0);
+    click(x, cx(cell_box(6, 7)), cy(cell_box(6, 7)), 0);
     read_state(x); pt = g_bank.slot[1];
     note_at(&pt, 6, 0, &px, &py);
     drag_xy(x, px, py, 0, 40);
     read_state(x);
     CHECK(g_bank.slot[1].step[6].st.start == fmin(127, pt.step[6].st.start + 20) && g_bank.slot[1].step[0].st.start == pt.step[0].st.start,
           "LINK OFF: только шаг 7: %g %g", g_bank.slot[1].step[6].st.start, g_bank.slot[1].step[0].st.start);
-    click(x, cx(cell_box(5, 6)), cy(cell_box(5, 6)), 0);
+    click(x, cx(cell_box(6, 7)), cy(cell_box(6, 7)), 0);
     /* TIME 0: все струны на одной вертикали, середина между первой и последней — всё ещё TIME */
     click(x, 52 + 2, 100, 0);                       /* шаг 1 */
-    rclick(x, cx(cell_box(0, 6)), cy(cell_box(0, 6))); keys(x, "0"); key_code(x, 2);
+    rclick(x, cx(cell_box(0, 7)), cy(cell_box(0, 7))); keys(x, "0"); key_code(x, 2);
     read_state(x); pt = g_bank.slot[1];
     CHECK(pt.step[0].st.time == 0, "TIME 0");
     note_at(&pt, 0, 0, &px, &py); note_at(&pt, 0, -1, &qx, &qy);
@@ -1388,9 +1466,9 @@ static void t_lane(inst *x)
           "TIME 0 → %g %% с ленты", g_bank.slot[1].step[0].st.time);
     dblclick(x, px, 52 + 18 * 2 + 9);
     /* Swing 100, TIME 100: конец удара шага 1 рисуется в колонке шага 2 — мышь там правит END шага 1 */
-    click(x, cx(cell_box(5, 6)), cy(cell_box(5, 6)), 0);   /* LINK OFF: TIME 100 только шагу 1 */
-    rclick(x, cx(cell_box(0, 6)), cy(cell_box(0, 6))); keys(x, "100"); key_code(x, 2);
-    click(x, cx(cell_box(5, 6)), cy(cell_box(5, 6)), 0);
+    click(x, cx(cell_box(6, 7)), cy(cell_box(6, 7)), 0);   /* LINK OFF: TIME 100 только шагу 1 */
+    rclick(x, cx(cell_box(0, 7)), cy(cell_box(0, 7))); keys(x, "100"); key_code(x, 2);
+    click(x, cx(cell_box(6, 7)), cy(cell_box(6, 7)), 0);
     push_param(STRUM_P_SWING, 100); push_param(STRUM_P_DIVISION, 3);   /* 1/8: удар длиннее колонки */
     process(x->p, 64);
     timer(x);
@@ -1436,7 +1514,7 @@ static void t_lane(inst *x)
           "HUM T 10 %%: ширина +%d px, слева — от старта удара", hw);
     push_param(STRUM_P_HUM_T, 20);                      /* разброс не залезает в соседний удар */
     click(x, 52 + 2, 100, 0);                           /* шаг 1: TIME 100 — последняя струна на краю окна */
-    rclick(x, cx(cell_box(0, 6)), cy(cell_box(0, 6))); keys(x, "100"); key_code(x, 2);
+    rclick(x, cx(cell_box(0, 7)), cy(cell_box(0, 7))); keys(x, "100"); key_code(x, 2);
     process(x->p, 64);
     timer(x);
     grab(x);
@@ -1602,7 +1680,7 @@ static void t_vst3_keys(const char *clap_path)
             keyf kd = (keyf)VT(view, 7);
             enum { K_BACK = 1, K_RETURN = 4, K_ESCAPE = 6 };   /* pluginterfaces/base/keycodes.h */
             CHECK(kd(view, '5', 0, 0) != 0, "без ввода клавиша остаётся хосту");
-            box tb = cell_box(0, 6);
+            box tb = cell_box(0, 7);
             rclick(&v, cx(tb), cy(tb));
             CHECK(kd(view, '1', 0, 0) == 0, "цифра '1' взята");
             CHECK(kd(view, '2', 0, 0) == 0, "цифра '2' взята");

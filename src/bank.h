@@ -23,6 +23,7 @@ typedef struct {
     strum_stroke st;     /* TIME, SHAPE, START, END; у глушения играет только START */
     int          pick;   /* 1 — порядок задан номерами ord */
     uint8_t      ord[STRUM_CHORD_NOTES];
+    int          palm;   /* этап 27: 1 — удар D / U глушится ладонью (STRUM_PALM_*); у X и паузы не читается */
 } strum_step;
 
 typedef struct {

@@ -54,8 +54,8 @@ int chord_current(const strum_chord *c, const strum_chordgen *g, strum_held out[
         for (int i = 0; i < n; ++i) seen[(held[i].key - held[0].key) % 12] = true;
         for (int iv = 0; iv < 12; ++iv) if (seen[iv]) ivs[niv++] = iv;
     }
-    int m = chordgen_voice(g->voice, root, ivs, niv, keys);
-    if (g->mode != STRUM_CG_OFF) chordgen_octave(g->voice, held[0].key, keys, m);   /* VOICED — без сдвига */
+    int m = chordgen_voice(g->voice, g->drop, root, ivs, niv, keys);
+    if (g->mode != STRUM_CG_OFF) chordgen_octave(g->voice, g->drop, held[0].key, keys, m);   /* VOICED — без сдвига */
     strum_held gen[STRUM_CHORD_NOTES];
     for (int k = 0; k < m; ++k) {
         int src = 0;

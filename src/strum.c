@@ -159,7 +159,8 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
 {
     strum_held held[STRUM_CHORD_NOTES];
     strum_chordgen g = { (int)param(s, STRUM_I_CHORD_MODE), (int)param(s, STRUM_I_CHORD_TYPE), (int)param(s, STRUM_I_KEY),
-                         (int)param(s, STRUM_I_SCALE), (int)param(s, STRUM_I_VOICE), (int)param(s, STRUM_I_VOICE_INPUT) };
+                         (int)param(s, STRUM_I_SCALE), (int)param(s, STRUM_I_VOICE), (int)param(s, STRUM_I_VOICE_INPUT),
+                         (int)param(s, STRUM_I_LOW_STRING) };
     int n = chord_current(&s->chord, &g, held);     /* аккорд и генератор читаются на старте удара, как параметры */
     if (n == 0) { s->running = false; voices_cap(&s->voices, beat, false); return; }   /* Legato: хвост гаснет */
     const strum_step *sp = step_at(s, no);
@@ -204,7 +205,7 @@ static void start_stroke(strum *s, double beat, double grid, uint64_t no)
     bool twelve = param(s, STRUM_I_TWELVE) >= 0.5;      /* 12 струн читаются на старте удара, как параметры */
     /* Legato (этап 23): нота — до ближайшей ноты другой группы, хвост открыт (INFINITY); GATE не действует.
      * Глушение — свои 35 мс. Звучащее гаснет на первой ноте удара (обычный удар закрывает только открытый хвост). */
-    bool leg = param(s, STRUM_I_LEGATO) >= 0.5 && sp->type != STRUM_STEP_X;
+    bool leg = param(s, STRUM_I_LEGATO) >= 0.5 && sp->type != STRUM_STEP_X && !sp->palm;   /* ладонь — своя длина */
     double lend[STRUM_CHORD_NOTES];
     if (leg) {
         int grp[STRUM_CHORD_NOTES], np = 0, src[STRUM_CHORD_NOTES]; double po[STRUM_CHORD_NOTES];
@@ -263,6 +264,18 @@ void strum_ord_map(const uint8_t ord[STRUM_CHORD_NOTES], int n, uint8_t note[STR
     }
 }
 
+/* Глушение ладонью (этап 27): удар D / U с флагом palm — тише и короче. */
+static strum_stroke palm_stroke(const strum_step *sp)
+{
+    strum_stroke st = sp->st;
+    if (sp->palm) { st.start *= STRUM_PALM_VEL; st.end *= STRUM_PALM_VEL; }
+    return st;
+}
+static double palm_len(const strum_step *sp, double beats_per_ms, double gate_beats)
+{
+    return sp->palm ? fmin(gate_beats, STRUM_PALM_LEN_MS * beats_per_ms) : gate_beats;
+}
+
 int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double window, double gate_beats,
                       const strum_feel *feel, const float held_vel[], int str[], double off[], float vel[], double *len)
 {
@@ -292,8 +305,9 @@ int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double w
             strum_mute_layout_x(sp->st.start, m, x, beats_per_ms, window, feel, in_vel, off, vel);
             *len = STRUM_MUTE_LEN_MS * beats_per_ms;
         } else {
-            strum_layout_x(&sp->st, m, x, window, feel, in_vel, off, vel);
-            *len = gate_beats;
+            strum_stroke st = palm_stroke(sp);
+            strum_layout_x(&st, m, x, window, feel, in_vel, off, vel);
+            *len = palm_len(sp, beats_per_ms, gate_beats);
         }
         return m;
     }
@@ -311,8 +325,9 @@ int strum_step_layout(const strum_step *sp, int n, double beats_per_ms, double w
         strum_mute_layout(sp->st.start, m, beats_per_ms, window, feel, in_vel, off, vel);
         *len = STRUM_MUTE_LEN_MS * beats_per_ms;
     } else {
-        strum_layout(&sp->st, m, window, feel, in_vel, off, vel);
-        *len = gate_beats;
+        strum_stroke st = palm_stroke(sp);
+        strum_layout(&st, m, window, feel, in_vel, off, vel);
+        *len = palm_len(sp, beats_per_ms, gate_beats);
     }
     return m;
 }

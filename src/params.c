@@ -34,15 +34,17 @@ static const strum_param_def k_params[STRUM_NPARAMS] = {   /* порядок —
     { STRUM_P_CHORD_TYPE,    "Chord Type",     STRUM_PK_ENUM,     0,  10,   0 },   /* MAJ … 5 */
     { STRUM_P_KEY,           "Key",            STRUM_PK_ENUM,     0,  11,   0 },   /* C … B */
     { STRUM_P_SCALE,         "Scale",          STRUM_PK_ENUM,     0,   1,   0 },   /* MAJ MIN */
-    { STRUM_P_VOICE,         "Voice",          STRUM_PK_ENUM,     0,   1,   0 },   /* GTR PIANO */
+    { STRUM_P_VOICE,         "Voice",          STRUM_PK_ENUM,     0,   3,   0 },   /* GTR PIANO PWR PWR2 (этап 27) */
     { STRUM_P_VOICE_INPUT,   "Voice Input",    STRUM_PK_ENUM,     0,   1,   0 },   /* AS PLAYED, VOICED */
     { STRUM_P_THRU,          "Thru",           STRUM_PK_BOOL,     0,   1,   0 },   /* этап 15: 1 — ноты насквозь */
     { STRUM_P_TWELVE,        "12 Strings",     STRUM_PK_BOOL,     0,   1,   0 },   /* этап 19: 1 — струны с копией +12 */
     { STRUM_P_LEGATO,        "Legato",         STRUM_PK_BOOL,     0,   1,   0 },   /* этап 23: 1 — нота до следующей ноты */
+    { STRUM_P_LOW_STRING,    "Low String",     STRUM_PK_ENUM,     0,   1,   0 },   /* этап 27: E, D (Drop D; только PWR) */
 };
 
 static const char *const k_mode_names[3] = { "OFF", "TYPE", "SCALE" };
-static const char *const k_voice_names[2] = { "GTR", "PIANO" };
+static const char *const k_voice_names[4] = { "GTR", "PIANO", "PWR", "PWR2" };
+static const char *const k_low_names[2] = { "E", "D" };
 static const char *const k_vin_names[2] = { "AS PLAYED", "VOICED" };
 
 /* Список параметра-списка с текстами (генератор аккордов); NULL — у параметра свой текст. */
@@ -53,7 +55,8 @@ static const char *const *item_names(uint32_t id, int *n)
     case STRUM_P_CHORD_TYPE:  *n = STRUM_CHORD_TYPES; return strum_chord_type_names;
     case STRUM_P_KEY:         *n = 12; return strum_key_names;
     case STRUM_P_SCALE:       *n = STRUM_SCALES; return strum_scale_names;
-    case STRUM_P_VOICE:       *n = 2; return k_voice_names;
+    case STRUM_P_VOICE:       *n = 4; return k_voice_names;
+    case STRUM_P_LOW_STRING:  *n = 2; return k_low_names;
     case STRUM_P_VOICE_INPUT: *n = 2; return k_vin_names;
     default:                  *n = 0; return NULL;
     }
