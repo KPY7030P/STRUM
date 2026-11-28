@@ -1845,9 +1845,10 @@ static void shot(inst *x, const char *fmt, int n)
 }
 #define RM_FRAME 3200                              /* 15 кадров в секунду при 48 кГц */
 static long long g_rt;                             /* «сейчас» кадров */
+static int g_dt = RM_FRAME;                        /* шаг времени на кадр; меньше — замедленная съёмка */
 static void tick(inst *x)                          /* кадр вперёд по времени: ядро играет, окно смотрит в g_rt */
 {
-    g_rt += RM_FRAME;
+    g_rt += g_dt;
     live_until(x, g_rt);
     x->now->set(x->p, (double)g_rt);
 }
@@ -1871,10 +1872,12 @@ static void readme_shots(void)
     live_block(&y, 256);
     for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
     long long t0 = g_core;
-    g_rt = t0 - RM_FRAME + 1;
     int f = 0;
     g_mx = -1;
-    hold(&y, 60, "play_%03d", &f);                  /* 8 шагов по 1/4 = 4 с: бегунок проходит ленту, GIF замыкается */
+    g_dt = RM_FRAME / 4;                            /* замедление в 4 раза: удар по струнам виден по одной */
+    g_rt = t0 - g_dt + 1;
+    hold(&y, 240, "play_%03d", &f);                 /* 8 шагов по 1/4 = 4 с, в GIF 16 с; GIF замыкается */
+    g_dt = RM_FRAME;
     y.now->set(y.p, (double)(t0 + 4 * 24000 + 5200));   /* шапка: середина удара вниз, шаг 5 */
     shot(&y, "hero", 0);
     /* смена слота на ходу: 8 → 1 … 8 */

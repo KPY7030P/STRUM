@@ -16,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRAMES = os.path.join(ROOT, "build", "readme-frames")
 OUT = os.path.join(ROOT, "docs", "readme")
 S = 2                       # масштаб окна в кадрах
-FPS_MS = 66                 # 15 кадров в секунду
+FPS_MS = 70                 # ~15 кадров в секунду (GIF хранит сотые доли: 66 мс стали бы 60)
 PAD, RIM, EDGE = 12, (0x4A, 0x44, 0x3D), (0x0C, 0x0B, 0x0A)
 
 
