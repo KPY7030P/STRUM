@@ -87,12 +87,14 @@ def main():
     cur = shoot()
     os.makedirs(OUT, exist_ok=True)
     rim(frame(cur, "hero"), PAD).save(os.path.join(OUT, "hero.png"), optimize=True)
-    for n in ("stroke", "chord", "feel", "twelve", "thru"):
+    for n in ("twelve", "thru"):
         rim(frame(cur, n)).save(os.path.join(OUT, n + ".png"), optimize=True)
     gif(os.path.join(OUT, "play.gif"), [rim(frame(cur, n, (0, 0, 480, 152))) for n in seq(cur, "play")])
     gif(os.path.join(OUT, "slots.gif"), [rim(frame(cur, n)) for n in seq(cur, "slots")], 1000)
     gif(os.path.join(OUT, "order.gif"), [rim(frame(cur, n, (0, 22, 240, 154), 2)) for n in seq(cur, "order")], 1500)
     gif(os.path.join(OUT, "legato.gif"), [rim(frame(cur, n)) for n in seq(cur, "legato")], 1000)
+    for n in ("stroke", "chord", "feel"):
+        gif(os.path.join(OUT, n + ".gif"), [rim(frame(cur, m)) for m in seq(cur, n)], 1000)
     total = 0
     for f in sorted(os.listdir(OUT)):
         size = os.path.getsize(os.path.join(OUT, f))

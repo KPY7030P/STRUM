@@ -113,7 +113,7 @@ CHORD, STROKE, FEEL с ячейками.
 <br>
 
 <p align="center">
-  <img src="docs/readme/stroke.png" width="481" alt="Лента рисунка и вкладка STROKE выбранного шага">
+  <img src="docs/readme/stroke.gif" width="481" alt="Правка удара мышью на ленте: вправо — TIME шире, вверх — SHAPE, первый столбик вниз — START тише">
 </p>
 
 Над лентой — **значки шагов**: стрелка вниз (янтарь), стрелка вверх (голубой), глушение, пауза. Щелчок выбирает шаг
@@ -191,10 +191,11 @@ ALL — все, LOW — три нижние, HIGH — три верхние), **
 <br>
 
 <p align="center">
-  <img src="docs/readme/chord.png" width="481" alt="Вкладка CHORD: MODE, TYPE, KEY, SCALE, VOICE">
+  <img src="docs/readme/chord.gif" width="481" alt="MODE SCALE, до мажор: клавиши C D E F G A по одной дают C, Dm, Em, F, G, Am — слева ноты аккорда">
 </p>
 
-Вкладка **CHORD**.
+Вкладка **CHORD**. На картинке MODE `SCALE` в до мажоре: нажимаются по одной клавиши C D E F G A, слева — ноты
+аккорда, который играет STRUM.
 
 - **MODE**:
   - `OFF` — играется аккорд, который вы держите;
@@ -222,7 +223,7 @@ ALL — все, LOW — три нижние, HIGH — три верхние), **
 <br>
 
 <p align="center">
-  <img src="docs/readme/feel.png" width="481" alt="Вкладка FEEL: SWING, HUM T, HUM V, START, GATE, WIN, FOLLOW">
+  <img src="docs/readme/feel.gif" width="481" alt="Протяжка SWING вверх во время боя: каждый второй шаг уезжает позже">
 </p>
 
 | Ячейка | Что делает |

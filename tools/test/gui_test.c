@@ -1858,6 +1858,18 @@ static void glide(inst *x, int tx, int ty, int n, const char *fmt, int *f)   /* 
     for (int i = 1; i <= n; ++i) { g_mx = sx + (tx - sx) * i / n; g_my = sy + (ty - sy) * i / n; tick(x); shot(x, fmt, (*f)++); }
 }
 static void hold(inst *x, int n, const char *fmt, int *f) { for (int i = 0; i < n; ++i) { tick(x); shot(x, fmt, (*f)++); } }
+static void film_drag(inst *x, int x0, int y0, int dx, int dy, int n, const char *fmt, int *f)   /* протяжка по кадрам */
+{
+    down(x, x0, y0, 0);
+    for (int i = 1; i <= n; ++i) {
+        g_mx = x0 + dx * i / n; g_my = y0 + dy * i / n;
+        move(x, g_mx, g_my, MK_LBUTTON);
+        tick(x); timer(x); grab(x);
+        char name[64]; snprintf(name, sizeof name, fmt, (*f)++); save_bmp(name);
+        fprintf(g_cur, "%s %d %d\n", name, g_mx, g_my);
+    }
+    up(x, g_mx, g_my);
+}
 
 static void readme_shots(void)
 {
@@ -1941,21 +1953,47 @@ static void readme_shots(void)
     glide(&y, 200, 120, 3, "legato_%03d", &f);
     hold(&y, 15, "legato_%03d", &f);
     click(&y, 43, 33, 0);
-    /* статика: вкладки, 12 струн, Thru — после короткого боя слота 2, имена держимого аккорда */
-    click(&y, 164 + 18 + 8, 12, 0);
-    for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
-    for (int i = 0; i < 8; ++i) tick(&y);
-    g_mx = 470; g_my = 230;
-    shot(&y, "stroke", 0);
+    /* генератор: MODE SCALE, до мажор — клавиши C D E F G A дают C Dm Em F G Am */
+    click(&y, 164 + 18 + 8, 12, 0);                 /* слот 2 */
+    f = 0;
+    g_mx = 200; g_my = 120;
+    hold(&y, 3, "chord_%03d", &f);
+    glide(&y, k_tab_x[0], 160, 4, "chord_%03d", &f);
     click(&y, k_tab_x[0], 160, 0);
-    push_param(STRUM_P_CHORD_MODE, 1);
-    tick(&y);
-    shot(&y, "chord", 0);
-    click(&y, k_tab_x[2], 160, 0);
-    tick(&y);
-    shot(&y, "feel", 0);
-    click(&y, k_tab_x[1], 160, 0);
+    push_param(STRUM_P_CHORD_MODE, 2);
+    hold(&y, 4, "chord_%03d", &f);
+    glide(&y, 470, 230, 3, "chord_%03d", &f);
+    static const int keys6[6] = { 48, 50, 52, 53, 55, 57 };
+    for (int k = 0; k < 6; ++k) {
+        push_note(true, 0, keys6[k]);
+        hold(&y, 15, "chord_%03d", &f);             /* 1 с: два удара 1/4 */
+        push_note(false, 0, keys6[k]);
+    }
+    hold(&y, 6, "chord_%03d", &f);
     push_param(STRUM_P_CHORD_MODE, 0);
+    for (int i = 0; i < 40; ++i) tick(&y);
+    /* FEEL: SWING протяжкой во время боя слота 5 — каждый второй шаг уезжает позже */
+    click(&y, 164 + 18 * 4 + 8, 12, 0);
+    for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
+    f = 0;
+    g_mx = 200; g_my = 120;
+    hold(&y, 3, "feel_%03d", &f);
+    glide(&y, k_tab_x[2], 160, 4, "feel_%03d", &f);
+    click(&y, k_tab_x[2], 160, 0);
+    hold(&y, 12, "feel_%03d", &f);
+    {
+        box sb = cell_box(0, 7);
+        glide(&y, cx(sb), cy(sb), 4, "feel_%03d", &f);
+        film_drag(&y, cx(sb), cy(sb), 0, -132, 16, "feel_%03d", &f);   /* 2 px на 1 %: ~66 %, почти триоль */
+        printf("readme: SWING %g\n", value(&y, STRUM_P_SWING));
+    }
+    glide(&y, 470, 230, 4, "feel_%03d", &f);
+    hold(&y, 40, "feel_%03d", &f);
+    push_param(STRUM_P_SWING, 0);
+    click(&y, k_tab_x[1], 160, 0);
+    /* статика: 12 струн, Thru — во время боя, имена держимого аккорда */
+    click(&y, 164 + 18 + 8, 12, 0);
+    for (int i = 0; i < 8; ++i) tick(&y);
     click(&y, 13, 33, 0);
     g_mx = 13; g_my = 33;
     tick(&y);
@@ -1967,7 +2005,32 @@ static void readme_shots(void)
     shot(&y, "thru", 0);
     click(&y, 30, 12, 0);
     for (int i = 0; i < 6; ++i) push_note(false, 0, G6[i]);
-    tick(&y);
+    for (int i = 0; i < 40; ++i) tick(&y);
+    /* лента: правка удара шага 1 слота 2 мышью — TIME, SHAPE, START, двойной щелчок; бой стоит */
+    {
+        strum_pattern pt; int px, py, qx, qy, my = 52 + 18 * 2 + 9;
+        /* шаг 1 уже выбран (щелчок по выбранному сменил бы тип): TIME 20 %, узкий удар */
+        rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6))); keys(&y, "20"); key_code(&y, 2);
+        f = 0;
+        g_mx = 300; g_my = 230;
+        hold(&y, 6, "stroke_%03d", &f);
+        read_state(&y); pt = g_bank.slot[1];
+        note_at(&pt, 0, 0, &px, &py); note_at(&pt, 0, -1, &qx, &qy);
+        glide(&y, (px + qx) / 2, my, 5, "stroke_%03d", &f);
+        film_drag(&y, (px + qx) / 2, my, 20, 0, 10, "stroke_%03d", &f);          /* вправо — TIME шире */
+        hold(&y, 6, "stroke_%03d", &f);
+        read_state(&y); pt = g_bank.slot[1];
+        note_at(&pt, 0, 0, &px, &py); note_at(&pt, 0, -1, &qx, &qy);
+        glide(&y, (px + qx) / 2, my, 3, "stroke_%03d", &f);
+        film_drag(&y, (px + qx) / 2, my, 0, -50, 12, "stroke_%03d", &f);         /* вверх — SHAPE */
+        hold(&y, 6, "stroke_%03d", &f);
+        read_state(&y); pt = g_bank.slot[1];
+        note_at(&pt, 0, 0, &px, &py);
+        glide(&y, px, py, 4, "stroke_%03d", &f);
+        film_drag(&y, px, py, 0, 24, 8, "stroke_%03d", &f);                      /* первый столбик вниз — START тише */
+        glide(&y, 300, 230, 4, "stroke_%03d", &f);
+        hold(&y, 15, "stroke_%03d", &f);
+    }
     fclose(g_cur);
     close_inst(&y);
 }
