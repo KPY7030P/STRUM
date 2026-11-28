@@ -2054,33 +2054,28 @@ static void readme_shots(void)
         glide(&y, 300, 230, 4, "stroke_%03d", &f);
         hold(&y, 15, "stroke_%03d", &f);
     }
-    /* громкость: удары вниз слота 3, бой стоит — END до 10 (к верху тише), обратно, START до 10 (нарастает от баса);
-     * 2 px протяжки на единицу силы, курсор уходит ниже окна */
+    /* громкость: слот 3 укорочен до 4 шагов, бой стоит — у ударов вниз START до 10 (нарастает от баса), у ударов
+     * вверх END до 10 (затихает к басу); 2 px протяжки на единицу силы */
     {
         click(&y, 164 + 36 + 8, 12, 0);
+        for (int i = 0; i < 4; ++i) click(&y, 461, 44, 0);   /* − : 8 → 4 шага, D U X U */
         tick(&y);
         strum_pattern pt; int px, py;
         f = 0;
         g_mx = 300; g_my = 230;
         hold(&y, 8, "vel_%03d", &f);
         read_state(&y); pt = g_bank.slot[2];
-        int e0 = (int)pt.step[0].st.end, s0 = (int)pt.step[0].st.start;
-        note_at(&pt, 0, -1, &px, &py);
+        note_at(&pt, 0, 0, &px, &py);               /* удар вниз: первая струна — START */
         glide(&y, px, py, 6, "vel_%03d", &f);
-        film_drag(&y, px, py, 0, 2 * (e0 - 10), 24, "vel_%03d", &f);
+        film_drag(&y, px, py, 0, 2 * ((int)pt.step[0].st.start - 10), 24, "vel_%03d", &f);
         hold(&y, 20, "vel_%03d", &f);
         read_state(&y); pt = g_bank.slot[2];
-        note_at(&pt, 0, -1, &px, &py);
+        note_at(&pt, 1, -1, &px, &py);              /* удар вверх: последняя струна — END */
         glide(&y, px, py, 6, "vel_%03d", &f);
-        film_drag(&y, px, py, 0, -2 * (e0 - 10), 16, "vel_%03d", &f);
-        hold(&y, 8, "vel_%03d", &f);
-        read_state(&y); pt = g_bank.slot[2];
-        note_at(&pt, 0, 0, &px, &py);
-        glide(&y, px, py, 6, "vel_%03d", &f);
-        film_drag(&y, px, py, 0, 2 * (s0 - 10), 24, "vel_%03d", &f);
-        hold(&y, 20, "vel_%03d", &f);
+        film_drag(&y, px, py, 0, 2 * ((int)pt.step[1].st.end - 10), 24, "vel_%03d", &f);
+        hold(&y, 24, "vel_%03d", &f);
         read_state(&y);
-        printf("readme: START %g END %g\n", g_bank.slot[2].step[0].st.start, g_bank.slot[2].step[0].st.end);
+        printf("readme: D START %g, U END %g\n", g_bank.slot[2].step[0].st.start, g_bank.slot[2].step[1].st.end);
     }
     /* шаги: щелчки по значку меняют тип по кругу, − / + — длина рисунка; слот 8, бой стоит */
     {
