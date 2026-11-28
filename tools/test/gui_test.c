@@ -1870,6 +1870,12 @@ static void readme_shots(void)
     g_tempo = 120; g_core = 0; reset_out();
     push_param(STRUM_P_DIVISION, 2); push_param(STRUM_P_SLOT, 2);          /* 1/4, слот 3: D U X U D U X U — на 1/8 бой мелькает */
     live_block(&y, 256);
+    for (int k = 7; k >= 0; --k) {                  /* TIME всех шагов 40 %: удар шире, порядок струн виден; выбран шаг 1 */
+        click(&y, 52 + k * 404 / 8 + 4, 100, 0);
+        rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6)));
+        keys(&y, "40"); key_code(&y, 2);
+    }
+    live_block(&y, 256);
     for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
     long long t0 = g_core;
     int f = 0;
