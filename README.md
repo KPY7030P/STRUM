@@ -1,224 +1,231 @@
+<p align="right"><b>English</b> · <a href="README.ru.md">Русский</a></p>
+
 <p align="center">
-  <img src="docs/readme/hero.png" alt="Окно STRUM: шапка со слотами 1-8, лента с ударами вниз, вверх и глушением, вкладка STROKE">
+  <img src="docs/readme/hero.png" alt="STRUM window: header with slots 1-8, lane with down strokes, up strokes and mutes, STROKE tab">
 </p>
 
 <p align="center">
-  <b>STRUM</b> — MIDI-эффект, который превращает удерживаемый аккорд в бой правой руки гитариста:<br>
-  вниз, вверх, глушение и перебор, ровно в темпе хоста, для любого инструмента.
+  <b>STRUM</b> is a MIDI effect that turns a held chord into a guitarist's strumming hand:<br>
+  down, up, mutes and picking, locked to the host tempo, for any instrument.
 </p>
 
-<p align="center">VST3 и CLAP · Windows · Ableton Live 12, Bitwig, Reaper</p>
+<p align="center">VST3 and CLAP · Windows · Ableton Live 12, Bitwig, Reaper</p>
 
 ---
 
-## Быстрый старт
+## Quick start
 
-### Установка
+### Installation
 
-1. Собрать плагин (см. [«Сборка из исходников»](#сборка-из-исходников)) или взять готовые `STRUM.vst3` и `STRUM.clap`.
-2. Положить файлы в системные папки плагинов:
+1. Build the plugin (see [Building from source](#building-from-source)) or take ready-made `STRUM.vst3` and `STRUM.clap`.
+2. Put the files into the system plugin folders:
    - `STRUM.vst3` → `C:\Program Files\Common Files\VST3\STRUM\`
    - `STRUM.clap` → `C:\Program Files\Common Files\CLAP\STRUM\`
-3. В Live: Options → Preferences → Plug-Ins, включить **Use VST3 Plug-In System Folders**, нажать **Rescan**.
+3. In Live: Options → Preferences → Plug-Ins, turn on **Use VST3 Plug-In System Folders**, press **Rescan**.
 
-Live держит VST3-файл открытым, пока запущен: перед заменой плагина закройте Live.
+Live keeps the VST3 file open while it runs: close Live before replacing the plugin.
 
-### Схема в Live: две дорожки
+### Live setup: two tracks
 
-Live не пускает сторонние плагины в цепочку MIDI-эффектов. Поэтому STRUM ставится **как инструмент** на одну
-дорожку, а звучит инструмент на другой, которая берёт ноты STRUM.
+Live does not allow third-party plugins in the MIDI effect chain. So STRUM goes onto one track **as an instrument**,
+and the sound comes from an instrument on a second track that takes STRUM's notes.
 
 <p align="center">
-  <img src="docs/readme/routing.svg" alt="Схема: дорожка 1 со STRUM отдаёт ноты боя на дорожку 2 с инструментом">
+  <img src="docs/readme/routing.svg" alt="Diagram: track 1 with STRUM sends strum notes to track 2 with an instrument">
 </p>
 
-1. **Дорожка 1** (MIDI): перетащить `Plug-Ins → STRUM`. Клип с аккордами или клавиатура — сюда.
-2. **Дорожка 2** (MIDI): любой инструмент. `MIDI From` → дорожка 1, во втором поле → `STRUM`. Monitor → `In`.
-3. Играть аккорд на дорожке 1. Окно STRUM — кнопка с гаечным ключом на заголовке устройства.
+1. **Track 1** (MIDI): drag in `Plug-Ins → STRUM`. The chord clip or your keyboard goes here.
+2. **Track 2** (MIDI): any instrument. `MIDI From` → track 1, second field → `STRUM`. Monitor → `In`.
+3. Play a chord on track 1. The STRUM window opens with the wrench button on the device title bar.
 
-В Bitwig, Reaper и других хостах STRUM встаёт как обычный MIDI/note-эффект перед инструментом, второй дорожки не нужно.
+In Bitwig, Reaper and other hosts STRUM loads as a regular MIDI/note effect before the instrument, no second track needed.
 
 <details>
-<summary><b>Многоканальный инструмент</b> — STRUM на один канал Kontakt и подобных</summary>
+<summary><b>Multi-channel instrument</b> — STRUM on one channel of Kontakt and the like</summary>
 <br>
 
-У дорожки со STRUM нет поля `MIDI To`: STRUM стоит на ней как инструмент. Поэтому между ним и многоканальным
-инструментом ставится пустая дорожка-прокладка, она выбирает канал.
+The STRUM track has no `MIDI To` field: STRUM sits on it as an instrument. So an empty pass-through track goes between
+STRUM and the multi-channel instrument, and that track picks the channel.
 
 <p align="center">
-  <img src="docs/readme/routing-channel.svg" alt="Схема: STRUM → пустая дорожка с MIDI To на канал 2 → многоканальный инструмент">
+  <img src="docs/readme/routing-channel.svg" alt="Diagram: STRUM → empty track with MIDI To on channel 2 → multi-channel instrument">
 </p>
 
-1. **Дорожка 1**: STRUM и клип с аккордами.
-2. **Дорожка 2**, без устройств: `MIDI From` → дорожка 1 / `STRUM`, Monitor → `In`, `MIDI To` → дорожка с
-   инструментом, канал (например, `Ch. 2`).
-3. **Дорожка 3**: многоканальный инструмент; на канале 2 — гитара, которую играет STRUM.
+1. **Track 1**: STRUM and the chord clip.
+2. **Track 2**, no devices: `MIDI From` → track 1 / `STRUM`, Monitor → `In`, `MIDI To` → the instrument track,
+   channel (for example `Ch. 2`).
+3. **Track 3**: the multi-channel instrument; channel 2 is the guitar STRUM plays.
 
-Ещё одна партия — ещё одна пара: свой STRUM и своя прокладка на свой канал.
+One more part — one more pair: its own STRUM and its own pass-through track on its own channel.
 
 </details>
 
 ---
 
-## Что умеет
+## Features
 
-Окно делится на три части: **шапка** (деление, слоты 1-8, банк), **лента** (удары шагов по струнам) и **вкладки**
-CHORD, STROKE, FEEL с ячейками.
+The window has three parts: the **header** (division, slots 1-8, bank), the **lane** (each step's stroke across the
+strings) and the **tabs** CHORD, STROKE, FEEL with their cells.
 
-Любую ячейку можно тянуть мышью вверх-вниз (с Shift — мельче), двойной щелчок ставит значение по умолчанию, правый
-щелчок — ввести число с клавиатуры и нажать Enter. Подсказка к тому, что под мышью, — в нижней строке окна.
+Drag any cell up or down with the mouse (with Shift for fine steps), double-click for the default value, right-click to
+type a number and press Enter. A hint for whatever is under the mouse shows in the bottom line of the window.
 
 <details open>
-<summary><b>Бой и слоты 1-8</b> — рисунок боя в темпе песни</summary>
+<summary><b>Strumming and slots 1-8</b> — a strum pattern in the song's tempo</summary>
 <br>
 
-Держите аккорд — STRUM бьёт по нему по рисунку текущего слота: удары идут ровно по сетке темпа, пока аккорд нажат.
-Отпустили — бой стихает.
+Hold a chord and STRUM strums it with the current slot's pattern: the strokes land exactly on the tempo grid for as
+long as the chord is held. Let go and the strumming stops.
 
 <p align="center">
-  <img src="docs/readme/play.gif" alt="Бегунок идёт по ленте, струны загораются в порядке удара">
+  <img src="docs/readme/play.gif" alt="The playhead runs along the lane, the strings light up in stroke order">
 </p>
 
-Замедлено в 3 раза (1/4 на 120 BPM), чтобы был виден порядок струн в каждом ударе. Бегунок идёт по ленте, струны загораются в порядке удара и гаснут по темпу. Слева — имена нот держимого аккорда.
+Slowed down 3× (1/4 at 120 BPM) so the string order of every stroke is visible. The playhead runs along the lane, the
+strings light up in stroke order and fade in tempo. On the left are the note names of the held chord.
 
-- **Деление** — список рядом с логотипом: `1/1`, `1/2`, `1/4`, `1/8`, `1/16`, `1/4T`, `1/8T`. Это длина одного шага.
-- **Крест** справа от деления (Release Stops): включён — отпустили аккорд посреди удара, и несыгранные струны не звучат;
-  выключен — удар доигрывается.
-- **Слоты 1-8** в шапке — восемь рисунков боя. Слот меняется щелчком, колесом мыши или лентой автоматизации; смена
-  посреди песни ритм не сбивает. Ctrl+щелчок по другому слоту копирует в него текущий.
+- **Division** — the list next to the logo: `1/1`, `1/2`, `1/4`, `1/8`, `1/16`, `1/4T`, `1/8T`. This is the length of one step.
+- **Cross** right of the division (Release Stops): on — release the chord mid-stroke and the unplayed strings stay silent;
+  off — the stroke finishes.
+- **Slots 1-8** in the header — eight strum patterns. Change the slot with a click, the mouse wheel or an automation
+  lane; switching in the middle of a song keeps the rhythm. Ctrl+click on another slot copies the current one into it.
 
 <p align="center">
-  <img src="docs/readme/slots.gif" width="481" alt="Щелчки по слотам 1-8 во время игры (замедлено в 2 раза): лента показывает новый рисунок; в слоте 1 — перебор">
+  <img src="docs/readme/slots.gif" width="481" alt="Clicking slots 1-8 while playing (slowed down 2×): the lane shows the new pattern; slot 1 is picking">
 </p>
 
-Заводские рисунки:
+Factory patterns:
 
-| Слот | Рисунок | |
+| Slot | Pattern | |
 |---|---|---|
-| 1 | `D U` | вниз-вверх на каждом шаге |
-| 2 | `D - D U - U D U` | «шестёрка» |
-| 3 | `D U X U D U X U` | с глушением на 2-й и 4-й доле |
-| 4 | `- U - U - U - U` | вверх по трём верхним струнам на «и» |
+| 1 | `D U` | down-up on every step |
+| 2 | `D - D U - U D U` | the classic "down, down-up, up-down-up" |
+| 3 | `D U X U D U X U` | with mutes on beats 2 and 4 |
+| 4 | `- U - U - U - U` | up on the three high strings on the "and" |
 | 5 | `D D U D D U D U` | |
-| 6 | `D - D U X U D U D - D U X U D U` | на два такта |
-| 7 | `D U` | вниз по трём нижним, вверх по трём верхним |
-| 8 | `D - D U - U` | на три доли, идёт поверх тактов |
+| 6 | `D - D U X U D U D - D U X U D U` | two bars long |
+| 7 | `D U` | down on the three low strings, up on the three high ones |
+| 8 | `D - D U - U` | three beats long, runs across the bars |
 
-`D` — вниз, `U` — вверх, `X` — глушение, `-` — пауза. Все рисунки можно переделать (см. «Лента»).
-
-</details>
-
-<details>
-<summary><b>Лента</b> — удары вниз, вверх, глушение, правка мышью</summary>
-<br>
-
-<p align="center">
-  <img src="docs/readme/stroke.gif" width="481" alt="Правка удара мышью на ленте: вправо — TIME шире, вверх — SHAPE, первый столбик вниз — START тише">
-</p>
-
-Над лентой — **значки шагов**: стрелка вниз (янтарь), стрелка вверх (голубой), глушение, пауза. Щелчок выбирает шаг
-(он заливается цветом удара), повторный щелчок меняет тип по кругу: вниз → вверх → глушение → пауза.
-**− / +** справа над лентой — длина рисунка, от 1 до 16 шагов.
-
-<p align="center">
-  <img src="docs/readme/steps.gif" width="481" alt="Щелчки по значку шага 2: пауза → вниз → вверх → глушение → пауза; затем + и − меняют длину рисунка">
-</p>
-
-На ленте каждая струна — строка, удар — столбики силы по струнам: чем громче, тем длиннее. Удар правится прямо на ленте:
-
-- первый столбик удара вверх-вниз — **START**, сила первой струны;
-- последний столбик — **END**, сила последней;
-- середина удара: вверх-вниз — **SHAPE** (удар разгоняется или замедляется), влево-вправо — **TIME** (удар шире или уже);
-- двойной щелчок по середине — SHAPE и TIME по умолчанию.
-
-<p align="center">
-  <img src="docs/readme/vel.gif" width="481" alt="Удар вниз: START протяжкой до 10 — нарастает от баса; удар вверх: END до 10 — затихает к басу">
-</p>
-
-Громкость струны видна по длине её столбика. На картинке у удара вниз START тянется до 10 — удар нарастает от баса; у удара вверх END до 10 — затихает
-к басу.
-
-Вкладка **STROKE** — то же числами для выбранного шага: TIME (доля шага), SHAPE, START, END, **STR** (какие струны:
-ALL — все, LOW — три нижние, HIGH — три верхние), **PALM** (глушение ладонью, см. «Электрогитара») и **LINK**. При LINK ON правка одного удара двигает все удары
-того же направления в слоте.
-
-Глушение — короткий «чак» всеми струнами, у него только сила и выбор струн.
+`D` — down, `U` — up, `X` — mute, `-` — rest. Every pattern can be reworked (see "Lane").
 
 </details>
 
 <details>
-<summary><b>Перебор</b> — порядок струн номерами 0-6</summary>
+<summary><b>Lane</b> — down strokes, up strokes, mutes, editing with the mouse</summary>
 <br>
 
 <p align="center">
-  <img src="docs/readme/order.gif" alt="Во время боя (замедлено в 3 раза): кнопка 123 включает окошки номеров; протяжка мышью меняет номера струн шага">
+  <img src="docs/readme/stroke.gif" width="481" alt="Editing a stroke on the lane with the mouse: right — wider TIME, up — SHAPE, first bar down — quieter START">
 </p>
 
-Кнопка **123** в углу над именами нот показывает у каждой струны шага окошко с номером — когда струна звучит внутри
-удара:
+Above the lane are the **step signs**: down arrow (amber), up arrow (blue), mute, rest. A click selects a step (it
+fills with the stroke colour), another click cycles its type: down → up → mute → rest.
+**− / +** at the right above the lane set the pattern length, from 1 to 16 steps.
 
-- `1` … `6` — по порядку: 1 первой, 6 последней;
-- одинаковые номера — струны звучат вместе;
-- `0` — струна не играет (в окошке крестик).
+<p align="center">
+  <img src="docs/readme/steps.gif" width="481" alt="Clicks on the sign of step 2: rest → down → up → mute → rest; then + and − change the pattern length">
+</p>
 
-Номер меняется протяжкой вверх-вниз (вверх — больше), колесом мыши; двойной щелчок возвращает номер по умолчанию.
-Так из удара получается перебор: «бас, 3, 2, 1», «бас и первая вместе», «одна третья струна».
+On the lane every string is a row, and a stroke is a set of velocity bars across the strings: the louder, the longer.
+A stroke is edited right on the lane:
 
-Снова нажать **123** — лента вернётся к столбикам, а у нот появятся мелкие номера. Неиграющие струны отмечены крестиком.
+- first bar of the stroke, up-down — **START**, the velocity of the first string;
+- last bar — **END**, the velocity of the last string;
+- middle of the stroke: up-down — **SHAPE** (the stroke speeds up or slows down), left-right — **TIME** (wider or
+  narrower stroke);
+- double-click on the middle — SHAPE and TIME back to default.
 
-Если аккорд меньше шести нот, верхние струны рисунка ложатся на верхние ноты аккорда: перебор на трезвучии не молчит.
+<p align="center">
+  <img src="docs/readme/vel.gif" width="481" alt="Down stroke: START dragged to 10 — swells from the bass; up stroke: END to 10 — fades toward the bass">
+</p>
+
+A string's velocity shows as the length of its bar. In the picture the down stroke's START goes down to 10 — the
+stroke swells from the bass; the up stroke's END goes down to 10 — it fades toward the bass.
+
+The **STROKE** tab shows the same as numbers for the selected step: TIME (share of the step), SHAPE, START, END,
+**STR** (which strings: ALL — all, LOW — the three low ones, HIGH — the three high ones) and **LINK**. With LINK ON,
+editing one stroke moves every stroke of the same direction in the slot.
+
+A mute is a short "chuck" on all strings; it only has a velocity and a string choice.
 
 </details>
 
 <details>
-<summary><b>Legato</b> — каждая нота звучит до следующей</summary>
+<summary><b>Picking</b> — string order with numbers 0-6</summary>
 <br>
 
 <p align="center">
-  <img src="docs/readme/legato.gif" width="481" alt="Во время боя (замедлено в 2 раза): щелчок по значку лесенки — линии длины нот на ленте становятся лесенкой">
+  <img src="docs/readme/order.gif" alt="While playing (slowed down 3×): the 123 button turns on the number boxes; dragging changes the step's string numbers">
 </p>
 
-Значок **лесенка** в углу над именами нот (правее **123**). Включён — каждая нота гаснет ровно там, где начинается
-следующая нота любой струны: чистая линия перебора без звенящего аккорда. Линии длины нот на ленте становятся
-лесенкой, ячейка GATE во FEEL тусклая (длину задаёт Legato). На паузе звук обрывается, глушение обрывает коротко.
+The **123** button in the corner above the note names shows a number box at every string of the step — when that
+string sounds within the stroke:
+
+- `1` … `6` — in order: 1 first, 6 last;
+- equal numbers — the strings sound together;
+- `0` — the string does not play (a cross in the box).
+
+Change a number by dragging up or down (up is higher) or with the mouse wheel; a double-click restores the default.
+This turns a stroke into a picking pattern: "bass, 3, 2, 1", "bass and first string together", "just the third string".
+
+Press **123** again — the lane goes back to bars, with small numbers at the notes. Strings that don't play are marked
+with a cross.
+
+If the chord has fewer than six notes, the pattern's top strings land on the chord's top notes: picking a triad does
+not fall silent.
 
 </details>
 
 <details>
-<summary><b>6 / 12 струн</b> — звук двенадцатиструнной гитары</summary>
+<summary><b>Legato</b> — every note rings until the next one</summary>
 <br>
 
 <p align="center">
-  <img src="docs/readme/twelve.gif" width="481" alt="Левый верхний угол окна во время боя (замедлено в 2 раза): щелчок по значку трёх черт — три пары черт, 12 струн; ещё щелчок — снова 6">
+  <img src="docs/readme/legato.gif" width="481" alt="While playing (slowed down 2×): a click on the staircase sign — the note length lines on the lane become a staircase">
 </p>
 
-Значок **три черты** в левом углу над именами нот. Щелчок — **три пары черт**: каждая струна удара звучит вместе с
-копией на октаву выше, в тот же момент, как на двенадцатиструнной гитаре. Работает и с перебором.
+The **staircase** sign in the corner above the note names (right of **123**). On — every note ends exactly where the
+next note on any string begins: a clean picking line without a ringing chord. The note length lines on the lane turn
+into a staircase, and the GATE cell in FEEL dims (Legato sets the length). A rest cuts the sound, a mute cuts it short.
 
 </details>
 
 <details>
-<summary><b>Генератор аккордов</b> — одна клавиша, целый аккорд</summary>
+<summary><b>6 / 12 strings</b> — the sound of a twelve-string guitar</summary>
 <br>
 
 <p align="center">
-  <img src="docs/readme/chord.gif" width="481" alt="MODE SCALE, до мажор: клавиши C D E F G A по одной дают C, Dm, Em, F, G, Am — слева ноты аккорда">
+  <img src="docs/readme/twelve.gif" width="481" alt="Top-left corner of the window while playing (slowed down 2×): a click on the three-lines sign — three pairs of lines, 12 strings; another click — back to 6">
 </p>
 
-Вкладка **CHORD**. На картинке (замедлено в 2 раза) MODE `SCALE` в до мажоре: нажимаются по одной клавиши C D E F G A, слева —
-ноты аккорда, который играет STRUM.
+The **three lines** sign in the left corner above the note names. Click it — **three pairs of lines**: every string of
+the stroke sounds together with a copy an octave higher, at the same moment, like on a twelve-string guitar. Works with
+picking too.
+
+</details>
+
+<details>
+<summary><b>Chord generator</b> — one key, a whole chord</summary>
+<br>
+
+<p align="center">
+  <img src="docs/readme/chord.gif" width="481" alt="MODE SCALE, C major: the keys C D E F G A one by one give C, Dm, Em, F, G, Am — the chord notes on the left">
+</p>
+
+The **CHORD** tab. In the picture (slowed down 2×) MODE is `SCALE` in C major: the keys C D E F G A are pressed one by
+one, and the left column shows the notes of the chord STRUM plays.
 
 - **MODE**:
-  - `OFF` — играется аккорд, который вы держите;
-  - `TYPE` — держите одну клавишу, звучит аккорд выбранного типа от неё: MAJ, MIN, 7 и другие (11 типов);
-  - `SCALE` — выбрана тональность (**KEY** C … B, **SCALE** MAJ / MIN), каждая клавиша даёт аккорд своей ступени.
-    В до мажоре клавиши C D E F G A B — это C, Dm, Em, F, G, Am, Bdim.
-- **VOICE**: `GTR` — аккорд разложен как на гитаре (аппликатура на 6 струн), `PIANO` — плотно, в одной октаве,
-  `PWR` и `PWR2` — пауэр-аккорд для электрогитары с перегрузом (см. ниже).
-- **VOICE INPUT**: `AS PLAYED` — сыгранный аккорд звучит как нажат; `VOICED` — и его раскладывает VOICE.
-- **Октавы**: клавиша выше — аккорд выше. C2 … B2 — опорная октава, каждая октава клавиши сдвигает аккорд на 12.
-  GTR не выходит за гитарный диапазон E1 … D5.
-- **CHANGE**: при смене аккорда бой начинается заново (`NEW`) или продолжает сетку (`KEEP`).
+  - `OFF` — the chord you hold is played;
+  - `TYPE` — hold one key and a chord of the chosen type sounds from it: MAJ, MIN, 7 and others (11 types);
+  - `SCALE` — pick a key (**KEY** C … B, **SCALE** MAJ / MIN), and every key gives the chord of its scale degree.
+    In C major the keys C D E F G A B give C, Dm, Em, F, G, Am, Bdim.
+- **VOICE**: `GTR` — the chord is voiced like on a guitar (a 6-string fingering), `PIANO` — close, within one octave.
+- **VOICE INPUT**: `AS PLAYED` — a played chord sounds as pressed; `VOICED` — VOICE re-voices it too.
+- **Octaves**: a higher key — a higher chord. C2 … B2 is the reference octave, each octave of the key shifts the chord
+  by 12. GTR stays within the guitar range E1 … D5.
+- **CHANGE**: on a chord change the strumming starts over (`NEW`) or keeps the grid (`KEEP`).
 
 **Электрогитара.** Полный аккорд через дисторшн звучит кашей: терции и тесные интервалы бьются между собой. При VOICE
 `PWR` от любого аккорда остаются тоника, квинта и октава на трёх нижних струнах, `PWR2` оставляет только тонику и
@@ -230,92 +237,94 @@ ALL — все, LOW — три нижние, HIGH — три верхние), **
 </details>
 
 <details>
-<summary><b>FEEL</b> — живость: свинг, разброс, длина нот, старт с сетки</summary>
+<summary><b>FEEL</b> — groove: swing, humanize, note length, starting on the grid</summary>
 <br>
 
 <p align="center">
-  <img src="docs/readme/feel.gif" width="481" alt="Протяжка SWING вверх во время боя (замедлено в 2 раза): каждый второй шаг уезжает позже">
+  <img src="docs/readme/feel.gif" width="481" alt="Dragging SWING up while playing (slowed down 2×): every second step moves later">
 </p>
 
-| Ячейка | Что делает |
+| Cell | What it does |
 |---|---|
-| **SWING** | 0 … 100 %: каждый второй шаг сетки позже; 100 — триольная оттяжка |
-| **HUM T** | случайный разброс струн удара по времени, в долях удара |
-| **HUM V** | случайный разброс силы струн |
-| **START** | когда начинается бой: `KEY` — сразу по нажатию; `1/16`, `1/8`, `1/4`, `BAR` — с ближайшей доли или такта. Аккорд, взятый чуть мимо, встаёт на сетку |
-| **GATE** | длина нот относительно шага (при Legato тусклая) |
-| **WIN** | окно сбора аккорда, мс: ноты, нажатые не совсем вместе, считаются одним аккордом |
-| **FOLLOW** | 0 … 100 %: насколько сила нажатия влияет на громкость боя |
+| **SWING** | 0 … 100 %: every second grid step comes later; 100 — triplet feel |
+| **HUM T** | random timing spread of the stroke's strings, as a share of the stroke |
+| **HUM V** | random velocity spread of the strings |
+| **START** | when strumming starts: `KEY` — right on the key press; `1/16`, `1/8`, `1/4`, `BAR` — on the nearest beat or bar. A chord played slightly off lands on the grid |
+| **GATE** | note length relative to the step (dimmed with Legato) |
+| **WIN** | chord window, ms: notes pressed not quite together count as one chord |
+| **FOLLOW** | 0 … 100 %: how much key velocity affects the strum's loudness |
 
 </details>
 
 <details>
-<summary><b>Thru</b> — ноты насквозь, без боя</summary>
+<summary><b>Thru</b> — notes pass through, no strumming</summary>
 <br>
 
 <p align="center">
-  <img src="docs/readme/thru.gif" width="481" alt="Левый верхний угол окна во время боя (замедлено в 2 раза): щелчок по логотипу STRUM — надпись THRU; ещё щелчок — снова STRUM">
+  <img src="docs/readme/thru.gif" width="481" alt="Top-left corner of the window while playing (slowed down 2×): a click on the STRUM logo — the word THRU; another click — STRUM again">
 </p>
 
-Щелчок по **логотипу STRUM** в левом верхнем углу — вместо него надпись **THRU**: ноты идут на инструмент как
-сыграны, без боя. Ещё щелчок — снова бой. Переключать можно посреди аккорда: ничего не зависнет и не задвоится.
+Click the **STRUM logo** in the top-left corner and it turns into **THRU**: notes go to the instrument as played, with
+no strumming. Click again to strum. You can switch in the middle of a chord: nothing hangs or doubles.
 
 </details>
 
 <details>
-<summary><b>Автоматизация</b> — всё, что видно в ячейках, пишется лентами</summary>
+<summary><b>Automation</b> — everything shown in the cells can be written as lanes</summary>
 <br>
 
-- Все общие параметры — деление, Release Stops, слот, ячейки FEEL и CHORD, 12 струн, Legato, Thru — видны хосту:
-  их можно автоматизировать и писать лентами. Протяжка в окне пишет автоматизацию, Ctrl+Z отменяет её одним шагом.
-- Настройки ударов (тип, TIME, SHAPE, START, END, STR, номера перебора) хранятся в слотах и сохраняются с проектом.
-  По ходу песни рисунок меняет лента **Slot**.
-- CC и pitch bend с дорожки STRUM проходят насквозь к инструменту, в том числе через VST3 в Live.
-- Особенность Live: лента, в которой значение ни разу не меняется, плагину не передаётся. Нужна хотя бы одна ступень.
+- All global parameters — division, Release Stops, slot, the FEEL and CHORD cells, 12 strings, Legato, Thru — are
+  visible to the host: you can automate them and record lanes. Dragging in the window writes automation, Ctrl+Z undoes
+  it in one step.
+- Stroke settings (type, TIME, SHAPE, START, END, STR, picking numbers) live in the slots and are saved with the
+  project. Change the pattern over the song with the **Slot** lane.
+- CC and pitch bend from the STRUM track pass through to the instrument, including VST3 in Live.
+- A Live quirk: a lane whose value never changes is not passed to the plugin. It needs at least one step.
 
 </details>
 
 <details>
-<summary><b>Банк-файлы</b> — 8 слотов в файл и обратно</summary>
+<summary><b>Bank files</b> — 8 slots to a file and back</summary>
 <br>
 
-Значки **дискета** и **папка** в шапке, правее слотов:
+The **floppy** and **folder** signs in the header, right of the slots:
 
-- **дискета** — сохранить все 8 слотов в файл `.strumbank` (внизу окна `BANK SAVED`);
-- **папка** — загрузить банк из файла в этот STRUM (`BANK LOADED`).
+- **floppy** — save all 8 slots to a `.strumbank` file (`BANK SAVED` at the bottom of the window);
+- **folder** — load a bank from a file into this STRUM (`BANK LOADED`).
 
-Так рисунки переезжают в другой проект. Файл хранит только рисунки, параметры (Swing, Gate и т. д.) не трогает.
-Чужой файл не загрузится (`NOT A STRUM BANK FILE`), а прерванное сохранение не портит прежний файл.
+This is how patterns move to another project. The file holds only the patterns and leaves parameters (Swing, Gate
+and so on) alone. A foreign file won't load (`NOT A STRUM BANK FILE`), and an interrupted save does not damage the old
+file.
 
 </details>
 
 ---
 
-## Сборка из исходников
+## Building from source
 
-Сборка идёт в Docker (Ubuntu + MinGW-w64), на систему ничего не ставится.
+The build runs in Docker (Ubuntu + MinGW-w64); nothing is installed on the system.
 
 ```sh
-docker build -t strum-build docker      # один раз: образ сборки
-sh tools/fetch_deps.sh                  # один раз: CLAP, clap-wrapper, VST3 SDK → third_party/
-sh tools/build_plugin.sh                # build/out/STRUM.vst3, STRUM.clap; тесты → build/tests/
-sh tools/install.sh                     # копия в системные папки VST3 и CLAP
+docker build -t strum-build docker      # once: the build image
+sh tools/fetch_deps.sh                  # once: CLAP, clap-wrapper, VST3 SDK → third_party/
+sh tools/build_plugin.sh                # build/out/STRUM.vst3, STRUM.clap; tests → build/tests/
+sh tools/install.sh                     # copy into the system VST3 and CLAP folders
 ```
 
-Права на запись в `C:\Program Files\Common Files\VST3\STRUM` и `...\CLAP\STRUM` один раз выдаёт
-`tools/setup_folders.ps1` (от администратора). Свои правки сторонних библиотек лежат в `patches/` и накладываются
-при сборке.
+Write access to `C:\Program Files\Common Files\VST3\STRUM` and `...\CLAP\STRUM` is granted once by
+`tools/setup_folders.ps1` (run as administrator). Our patches to third-party libraries live in `patches/` and are
+applied during the build.
 
-Устройство кода — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), план работ — [docs/ROADMAP.md](docs/ROADMAP.md),
-решения — [docs/DECISIONS.md](docs/DECISIONS.md).
+Code layout — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), work plan — [docs/ROADMAP.md](docs/ROADMAP.md),
+decisions — [docs/DECISIONS.md](docs/DECISIONS.md). The project docs are in Russian.
 
-## Проверка
+## Testing
 
-- **Ядро**: `build/tests/core_test.exe` — бой, тайминг до сэмпла, рисунки, генератор аккордов.
-- **Мини-хост**: `build/tests/clap_host.exe` грузит `STRUM.clap`, играет сценарии нот и пишет каждое выходное
-  событие с абсолютным временем.
-- **Окно без хоста**: `build/tests/gui_test.exe` открывает окно, жмёт мышью и сверяет кадры.
-- **Live**: один тестовый проект `live/STRUM Test Project/STRUM Test.als` делает `python tools/make_live_test.py`.
-  Пары дорожек играют весь сценарий одновременно, около 3 минут. Записанный выход разбирает
-  `python tools/check_live_recording.py`: каждая нота сверяется с моделью до сэмпла.
-- Картинки этой страницы — настоящие кадры окна: `python tools/make_readme_images.py`.
+- **Core**: `build/tests/core_test.exe` — strumming, sample-accurate timing, patterns, chord generator.
+- **Mini host**: `build/tests/clap_host.exe` loads `STRUM.clap`, plays note scenarios and logs every output event with
+  its absolute time.
+- **Window without a host**: `build/tests/gui_test.exe` opens the window, clicks with the mouse and checks the frames.
+- **Live**: a single test project `live/STRUM Test Project/STRUM Test.als` is made by `python tools/make_live_test.py`.
+  Track pairs play the whole scenario at once, about 3 minutes. `python tools/check_live_recording.py` reads the
+  recorded output and checks every note against the model to the sample.
+- The pictures on this page are real frames of the window: `python tools/make_readme_images.py`.
