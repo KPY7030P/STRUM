@@ -1954,7 +1954,8 @@ static void readme_shots(void)
     hold(&y, 15, "legato_%03d", &f);
     click(&y, 43, 33, 0);
     /* генератор: MODE SCALE, до мажор — клавиши C D E F G A дают C Dm Em F G Am */
-    click(&y, 164 + 18 + 8, 12, 0);                 /* слот 2 */
+    click(&y, 164 + 36 + 8, 12, 0);                 /* слот 3: TIME 70 %, перебор струн виден */
+    g_dt = RM_FRAME / 2;                            /* замедление в 2 раза */
     f = 0;
     g_mx = 200; g_my = 120;
     hold(&y, 3, "chord_%03d", &f);
@@ -1966,15 +1967,17 @@ static void readme_shots(void)
     static const int keys6[6] = { 48, 50, 52, 53, 55, 57 };
     for (int k = 0; k < 6; ++k) {
         push_note(true, 0, keys6[k]);
-        hold(&y, 15, "chord_%03d", &f);             /* 1 с: два удара 1/4 */
+        hold(&y, 30, "chord_%03d", &f);             /* 1 с боя: два удара 1/4, в GIF 2 с */
         push_note(false, 0, keys6[k]);
     }
     hold(&y, 6, "chord_%03d", &f);
     push_param(STRUM_P_CHORD_MODE, 0);
+    g_dt = RM_FRAME;
     for (int i = 0; i < 40; ++i) tick(&y);
-    /* FEEL: SWING протяжкой во время боя слота 5 — каждый второй шаг уезжает позже */
-    click(&y, 164 + 18 * 4 + 8, 12, 0);
+    /* FEEL: SWING протяжкой во время боя слота 3 — каждый второй шаг уезжает позже */
+    click(&y, 164 + 36 + 8, 12, 0);                 /* слот 3, TIME 70 % */
     for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
+    g_dt = RM_FRAME / 2;
     f = 0;
     g_mx = 200; g_my = 120;
     hold(&y, 3, "feel_%03d", &f);
@@ -1988,7 +1991,8 @@ static void readme_shots(void)
         printf("readme: SWING %g\n", value(&y, STRUM_P_SWING));
     }
     glide(&y, 470, 230, 4, "feel_%03d", &f);
-    hold(&y, 40, "feel_%03d", &f);
+    hold(&y, 80, "feel_%03d", &f);
+    g_dt = RM_FRAME;
     push_param(STRUM_P_SWING, 0);
     click(&y, k_tab_x[1], 160, 0);
     /* статика: 12 струн, Thru — во время боя, имена держимого аккорда */
