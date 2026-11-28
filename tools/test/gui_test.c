@@ -2014,19 +2014,25 @@ static void readme_shots(void)
     g_dt = RM_FRAME;
     push_param(STRUM_P_SWING, 0);
     click(&y, k_tab_x[1], 160, 0);
-    /* статика: 12 струн, Thru — во время боя, имена держимого аккорда */
+    /* 12 струн и Thru: щелчок — включено, курсор отходит, щелчок — выключено; во время боя, замедление в 2 раза */
     click(&y, 164 + 18 + 8, 12, 0);
     for (int i = 0; i < 8; ++i) tick(&y);
-    click(&y, 13, 33, 0);
-    g_mx = 12; g_my = 43;                           /* курсор под значком: значок не закрыт, 123 не подсвечена */
-    tick(&y);
-    shot(&y, "twelve", 0);
-    click(&y, 13, 33, 0);
-    click(&y, 30, 12, 0);
-    g_mx = 58; g_my = 19;                           /* курсор у края надписи */
-    tick(&y);
-    shot(&y, "thru", 0);
-    click(&y, 30, 12, 0);
+    g_dt = RM_FRAME / 2;
+    static const int tg[2][4] = { { 13, 33, 12, 45 }, { 30, 12, 58, 19 } };   /* значок, куда отойти курсору */
+    static const char *const tn[2] = { "twelve_%03d", "thru_%03d" };
+    for (int t = 0; t < 2; ++t) {
+        f = 0;
+        g_mx = 120; g_my = 80;
+        hold(&y, 10, tn[t], &f);
+        for (int k = 0; k < 2; ++k) {
+            glide(&y, tg[t][0], tg[t][1], 6, tn[t], &f);
+            click(&y, tg[t][0], tg[t][1], 0);
+            hold(&y, 3, tn[t], &f);
+            glide(&y, tg[t][2], tg[t][3], 3, tn[t], &f);
+            hold(&y, k ? 10 : 24, tn[t], &f);
+        }
+    }
+    g_dt = RM_FRAME;
     for (int i = 0; i < 6; ++i) push_note(false, 0, G6[i]);
     for (int i = 0; i < 40; ++i) tick(&y);
     /* лента: правка удара шага 1 слота 2 мышью — TIME, SHAPE, START, двойной щелчок; бой стоит */

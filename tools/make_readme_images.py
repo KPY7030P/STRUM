@@ -89,7 +89,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     rim(frame(cur, "hero"), PAD).save(os.path.join(OUT, "hero.png"), optimize=True)
     for n in ("twelve", "thru"):                 # левый верхний угол окна: значок и что вокруг
-        rim(frame(cur, n, (0, 0, 240, 110), 2)).save(os.path.join(OUT, n + ".png"), optimize=True)
+        gif(os.path.join(OUT, n + ".gif"), [rim(frame(cur, m, (0, 0, 240, 110), 2)) for m in seq(cur, n)], 800)
     gif(os.path.join(OUT, "play.gif"), [rim(frame(cur, n, (0, 0, 480, 152))) for n in seq(cur, "play")])
     gif(os.path.join(OUT, "slots.gif"), [rim(frame(cur, n)) for n in seq(cur, "slots")], 1000)
     gif(os.path.join(OUT, "order.gif"), [rim(frame(cur, n, (0, 22, 240, 154), 2)) for n in seq(cur, "order")], 1500, 100)   # медленнее: правка номеров читается
