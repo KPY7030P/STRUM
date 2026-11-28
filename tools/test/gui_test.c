@@ -1870,19 +1870,19 @@ static void readme_shots(void)
     g_tempo = 120; g_core = 0; reset_out();
     push_param(STRUM_P_DIVISION, 2); push_param(STRUM_P_SLOT, 2);          /* 1/4, слот 3: D U X U D U X U — на 1/8 бой мелькает */
     live_block(&y, 256);
-    for (int k = 7; k >= 0; --k) {                  /* TIME всех шагов 40 %: удар шире, порядок струн виден; выбран шаг 1 */
+    for (int k = 7; k >= 0; --k) {                  /* TIME всех шагов 70 %: удар шире, порядок струн виден; выбран шаг 1 */
         click(&y, 52 + k * 404 / 8 + 4, 100, 0);
         rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6)));
-        keys(&y, "40"); key_code(&y, 2);
+        keys(&y, "70"); key_code(&y, 2);
     }
     live_block(&y, 256);
     for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
     long long t0 = g_core;
     int f = 0;
     g_mx = -1;
-    g_dt = RM_FRAME / 4;                            /* замедление в 4 раза: удар по струнам виден по одной */
+    g_dt = RM_FRAME / 3;                            /* замедление в 3 раза: удар по струнам виден по одной */
     g_rt = t0 - g_dt + 1;
-    hold(&y, 240, "play_%03d", &f);                 /* 8 шагов по 1/4 = 4 с, в GIF 16 с; GIF замыкается */
+    hold(&y, 180, "play_%03d", &f);                 /* 8 шагов по 1/4 = 4 с, в GIF 12 с; GIF замыкается */
     g_dt = RM_FRAME;
     y.now->set(y.p, (double)(t0 + 4 * 24000 + 5200));   /* шапка: середина удара вниз, шаг 5 */
     shot(&y, "hero", 0);
