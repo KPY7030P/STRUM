@@ -1884,7 +1884,7 @@ static void readme_shots(void)
     live_block(&y, 256);
     for (int k = 7; k >= 0; --k) {                  /* TIME всех шагов 70 %: удар шире, порядок струн виден; выбран шаг 1 */
         click(&y, 52 + k * 404 / 8 + 4, 100, 0);
-        rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6)));
+        rclick(&y, cx(cell_box(0, 7)), cy(cell_box(0, 7)));
         keys(&y, "70"); key_code(&y, 2);
     }
     live_block(&y, 256);
@@ -1904,7 +1904,7 @@ static void readme_shots(void)
     /* перебор: номера протяжкой, слот 1 шаг 1 */
     click(&y, 164 + 8, 12, 0);
     tick(&y);
-    rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6)));   /* TIME шага 1 = 90 %: перебор на весь шаг */
+    rclick(&y, cx(cell_box(0, 7)), cy(cell_box(0, 7)));   /* TIME шага 1 = 90 %: перебор на весь шаг */
     keys(&y, "90"); key_code(&y, 2);
     for (int i = 0; i < 3; ++i) click(&y, 52 + 404 / 2 + 4, 30, 0);    /* значок шага 2: выбор, вверх → глушение → пауза: виден только перебор */
     click(&y, 52 + 4, 100, 0);                      /* снова шаг 1 */
@@ -1957,7 +1957,7 @@ static void readme_shots(void)
         for (int k = sp.len - 1; k >= 0; --k) {     /* выбор с конца: щелчок по уже выбранному шагу сменил бы тип */
             if (sp.step[k].type != STRUM_STEP_D && sp.step[k].type != STRUM_STEP_U) continue;
             click(&y, 52 + k * 404 / sp.len + 4, 100, 0);
-            rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6)));
+            rclick(&y, cx(cell_box(0, 7)), cy(cell_box(0, 7)));
             keys(&y, "70"); key_code(&y, 2);
         }
     }
@@ -2039,7 +2039,7 @@ static void readme_shots(void)
     {
         strum_pattern pt; int px, py, qx, qy, my = 52 + 18 * 2 + 9;
         /* шаг 1 уже выбран (щелчок по выбранному сменил бы тип): TIME 20 %, узкий удар */
-        rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6))); keys(&y, "20"); key_code(&y, 2);
+        rclick(&y, cx(cell_box(0, 7)), cy(cell_box(0, 7))); keys(&y, "20"); key_code(&y, 2);
         f = 0;
         g_mx = 300; g_my = 230;
         hold(&y, 6, "stroke_%03d", &f);

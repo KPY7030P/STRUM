@@ -144,7 +144,8 @@ A string's velocity shows as the length of its bar. In the picture the down stro
 stroke swells from the bass; the up stroke's END goes down to 10 — it fades toward the bass.
 
 The **STROKE** tab shows the same as numbers for the selected step: TIME (share of the step), SHAPE, START, END,
-**STR** (which strings: ALL — all, LOW — the three low ones, HIGH — the three high ones) and **LINK**. With LINK ON,
+**STR** (which strings: ALL — all, LOW — the three low ones, HIGH — the three high ones), **PALM** (palm mute, see
+"Electric guitar") and **LINK**. With LINK ON,
 editing one stroke moves every stroke of the same direction in the slot.
 
 A mute is a short "chuck" on all strings; it only has a velocity and a string choice.
@@ -221,18 +222,20 @@ one, and the left column shows the notes of the chord STRUM plays.
   - `TYPE` — hold one key and a chord of the chosen type sounds from it: MAJ, MIN, 7 and others (11 types);
   - `SCALE` — pick a key (**KEY** C … B, **SCALE** MAJ / MIN), and every key gives the chord of its scale degree.
     In C major the keys C D E F G A B give C, Dm, Em, F, G, Am, Bdim.
-- **VOICE**: `GTR` — the chord is voiced like on a guitar (a 6-string fingering), `PIANO` — close, within one octave.
+- **VOICE**: `GTR` — the chord is voiced like on a guitar (a 6-string fingering), `PIANO` — close, within one octave,
+  `PWR` and `PWR2` — a power chord for a distorted electric guitar (see below).
 - **VOICE INPUT**: `AS PLAYED` — a played chord sounds as pressed; `VOICED` — VOICE re-voices it too.
 - **Octaves**: a higher key — a higher chord. C2 … B2 is the reference octave, each octave of the key shifts the chord
   by 12. GTR stays within the guitar range E1 … D5.
 - **CHANGE**: on a chord change the strumming starts over (`NEW`) or keeps the grid (`KEEP`).
 
-**Электрогитара.** Полный аккорд через дисторшн звучит кашей: терции и тесные интервалы бьются между собой. При VOICE
-`PWR` от любого аккорда остаются тоника, квинта и октава на трёх нижних струнах, `PWR2` оставляет только тонику и
-квинту. Это работает с генератором (TYPE, SCALE) и с сыгранным аккордом при VOICE INPUT `VOICED`: тоникой
-становится нижняя нота. Ячейка **LOW** (`E` / `D`) — строй Drop D: при `D` аккорды D и D# уходят на опущенную
-нижнюю струну. Для «чага» у удара вниз или вверх есть ячейка **PALM** во вкладке STROKE: такой удар глушится ладонью,
-он короче и тише. В шапке ленты у него черта над стрелкой, так что глухие удары можно чередовать с открытыми.
+**Electric guitar.** A full chord through distortion turns to mush: thirds and close intervals beat against
+each other. With VOICE `PWR` any chord keeps only the root, fifth and octave on the three low strings; `PWR2` keeps
+just the root and fifth. This works with the generator (TYPE, SCALE) and with a played chord under VOICE INPUT
+`VOICED`: the lowest note becomes the root. The **LOW** cell (`E` / `D`) is Drop D tuning: with `D` the D and D#
+chords move to the lowered bottom string. For a "chug" on a down or up stroke there is the **PALM** cell in the
+STROKE tab: that stroke is palm-muted, shorter and quieter. In the lane header it gets a bar above its arrow, so muted
+strokes can alternate with open ones.
 
 </details>
 
