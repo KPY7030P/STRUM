@@ -2018,12 +2018,12 @@ static void readme_shots(void)
     click(&y, 164 + 18 + 8, 12, 0);
     for (int i = 0; i < 8; ++i) tick(&y);
     click(&y, 13, 33, 0);
-    g_mx = 13; g_my = 33;
+    g_mx = 12; g_my = 43;                           /* курсор под значком: значок не закрыт, 123 не подсвечена */
     tick(&y);
     shot(&y, "twelve", 0);
     click(&y, 13, 33, 0);
     click(&y, 30, 12, 0);
-    g_mx = 30; g_my = 12;
+    g_mx = 58; g_my = 19;                           /* курсор у края надписи */
     tick(&y);
     shot(&y, "thru", 0);
     click(&y, 30, 12, 0);
