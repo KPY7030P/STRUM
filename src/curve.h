@@ -50,6 +50,9 @@ void strum_layout_x(const strum_stroke *st, int n, const double x[], double wind
  * разброс — как у удара. */
 #define STRUM_MUTE_SPREAD_MS 1.5
 #define STRUM_MUTE_LEN_MS    35.0
+/* Глушение ладонью (этап 27, флаг шага palm у D и U): нота не длиннее 70 мс и Gate, сила START и END × 0.8. */
+#define STRUM_PALM_LEN_MS    70.0
+#define STRUM_PALM_VEL       0.8
 void strum_mute_layout(double start, int n, double beats_per_ms, double window,
                        const strum_feel *feel, const float in_vel[], double off[], float vel[]);
 /* То же с местом струны из массива (этап 20): pos[k] · 1.5 мс; strum_mute_layout — pos[k] = k. */

@@ -15,12 +15,13 @@
 (tools/live_scenario.py). Ожидаемое считает своя короткая копия поведения STRUM на Python (независимо от
 кода плагина): рисунки слотов (вниз, вверх, глушение, пауза, часть струн), кривая TIME + SHAPE (доли окна удара), сила
 START → END, Gate, повтор высоты, Release Stops, смена аккорда (и Chord Change «конец в начало»), swing, follow,
-Start (первый удар по сетке транспорта; этап 21 — и следующие: точки — кратные полупериода), генератор аккордов (Mode TYPE / SCALE, Voice GTR / PIANO,
+Start (первый удар по сетке транспорта; этап 21 — и следующие: точки — кратные полупериода), генератор аккордов (Mode TYPE / SCALE, Voice GTR / PIANO / PWR / PWR2, Low String,
 Voice Input), Thru (этап 15: ноты насквозь; вход и выход гасят звучащее, держимый аккорд — заново),
 12 струн (этап 19: копия +12 к струне, решается на старте удара; нет копии выше 127 и совпадающей с нотой аккорда),
 Legato (этап 23: нота — до ближайшей ноты другой группы удара; группа — номер порядка, без номеров — своя у струны;
 хвост открыт и гаснет на первой ноте следующего удара, в начале паузы или там, где начался бы шаг после отпускания;
-удар Legato гасит всё звучащее на своей первой ноте, обычный — только открытый хвост; глушение — свои 35 мс).
+удар Legato гасит всё звучащее на своей первой ноте, обычный — только открытый хвост; глушение — свои 35 мс),
+ладонь (этап 27: шаг D / U — сила × 0.8, нота не длиннее 70 мс и Gate, Legato у шага не действует).
 Допуск по времени — 2 сэмпла (как Live округляет при записи, неизвестно); число нот и порядок — точно.
 Темп по карте tools/live_scenario.py (TEMPO_POINTS): сэмплы считаются по темпу в момент ноты; у ступени темпа
 допуск — один блок Live (--block, сэмплов) на шестнадцатой со ступенью и на рампе.
@@ -90,13 +91,18 @@ def stroke_layout(st, n, tempo, lim, fol, xs=None):
     return out
 
 
-def gen_voice(voice, root, ivs):
+def gen_voice(voice, root, ivs, drop=0):
     """Раскладка: тоника (0..11), интервалы → высоты без повторов. PIANO — от 48 + тоника, с октавой, до 6 нот.
     GTR — 6 струн: бас-тоника на одной из трёх нижних струн ладом 0..3 (иначе — самым низким), выше по струне
     нота аккорда в окне ладов около баса: сначала новый звук, затем ниже лад."""
     out = []
     def push(n):
         if n not in out: out.append(n)
+    if voice in (2, 3):         # этап 27: PWR / PWR2 — тоника на нижней (E или D в Drop D) или A, где лад меньше
+        low = S.DROP_LO if drop else S.GTR_TUNING[0]
+        fe, fa = (root - low) % 12, (root - S.GTR_TUNING[1]) % 12
+        base = low + fe if fe <= fa else S.GTR_TUNING[1] + fa
+        return [base, base + 7, base + 12][:3 if voice == 2 else 2]
     if voice == 1:
         for i in ivs + [12]:
             if len(out) < 6: push(48 + root + i)
@@ -115,10 +121,11 @@ def gen_voice(voice, root, ivs):
     return out
 
 
-def gen_octave(voice, key, keys):
+def gen_octave(voice, key, keys, drop=0):
     """Октава клавиши (этап 17): 48-59 — как есть, каждая октава — ±12; аккорд целиком в GTR 40-86 / PIANO 0-127,
     иначе — ближайшая к нужной октава, где помещается."""
-    lo, hi = (S.GTR_RANGE if voice == 0 else (0, 127))
+    lo, hi = (S.GTR_RANGE if voice != 1 else (0, 127))
+    if drop and voice in (2, 3): lo = S.DROP_LO
     want = key // 12 - 4
     fit = [d for d in range(-11, 12) if min(keys) + 12 * d >= lo and max(keys) + 12 * d <= hi]
     if not fit: return keys
@@ -143,8 +150,8 @@ def gen_chord(params, notes):
         root = (key + sc[deg]) % 12
     else:
         root, ivs = low % 12, sorted({(k - low) % 12 for k, _ in notes})
-    keys = gen_voice(int(params[24]), root, ivs)
-    if mode: keys = gen_octave(int(params[24]), low, keys)
+    keys = gen_voice(int(params[24]), root, ivs, int(params[30]))
+    if mode: keys = gen_octave(int(params[24]), low, keys, int(params[30]))
     vel_of_pc = {}
     for k, v in notes: vel_of_pc.setdefault(k % 12, v)
     return sorted((k, lvel if mode else vel_of_pc[k % 12]) for k in keys)
@@ -158,7 +165,7 @@ def self_check():
     bad = []
     for *head, notes in rows:
         mode, typ, key, scale, voice, note = map(int, head)
-        p = {20: mode, 21: typ, 22: key, 23: scale, 24: voice, 25: 0}
+        p = {20: mode, 21: typ, 22: key, 23: scale, 24: voice, 25: 0, 30: 0}
         note = 48 + note % 12                     # у макета октава клавиши не важна; опорная октава — 48-59
         if [k for k, _ in gen_chord(p, [(note, 100)])] != sorted(set(map(int, notes.split(',')))): bad.append(head)
     return bad if rows else ['таблица не прочитана']
@@ -200,7 +207,9 @@ def simulate(quant=None, lane=None):
         if not chord:
             st['running'] = False; cap(t, False); return
         steps = S.slot_steps(int(params[14]))
-        typ, sel, stk, od = steps[no % len(steps)]
+        typ, sel, stk, od, palm = steps[no % len(steps)]
+        palm = palm and typ in 'DU'                 # этап 27: ладонь — тише и короче, Legato не действует
+        if palm: stk = (stk[0], stk[1], stk[2] * S.PALM_VEL, stk[3] * S.PALM_VEL)
         s = step(); n = len(chord)
         # этап 21: точки сетки — кратные полупериода в позиции транспорта; следующая — ближайшая к grid + s (ничья —
         # поздняя), дальше пропущенные, как раньше. Время сценария и есть позиция транспорта (играется подряд).
@@ -238,10 +247,11 @@ def simulate(quant=None, lane=None):
             lay = mute_layout(stk, m, tempo(t), nxt - t, fol, xs); gate = S.MUTE_LEN_MS / 1000.0 * float(tempo(t)) / 60.0
         else:
             lay = stroke_layout(stk, m, tempo(t), nxt - t, fol, xs); gate = params[12] * float(s)
+            if palm: gate = min(gate, S.PALM_LEN_MS * (float(tempo(t)) / 60000.0))
         ht = params[26] / 100.0 * S.WINDOW * float(nxt - t)    # ±Hum T в долях: % окна удара
         st['pend'] = []
         twelve = params[28] >= 0.5          # 12 струн: копия +12, если не выше 127 и такой ноты нет в аккорде
-        leg = params[29] >= 0.5 and typ != 'X'
+        leg = params[29] >= 0.5 and typ != 'X' and not palm
         played = [(g, off) for g, (off, vel) in zip(grp, lay) if vel > 0]
         for g, key, (off, vel) in zip(grp, play, lay):
             if vel <= 0: continue

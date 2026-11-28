@@ -69,7 +69,7 @@ typedef struct { int ck; int id; } cellref;      /* id: id параметра и
 
 /* Будущие id (DECISIONS, 2026-11-21): Start этапа 6 — 19, генератор аккордов этапа 7 — 20-25. Пока их нет в
  * таблице параметров, их ячейки не рисуются; после влития этапов появятся сами. */
-enum { ID_START = 19, ID_CHORD_MODE = 20, ID_CHORD_TYPE, ID_KEY, ID_SCALE, ID_VOICE, ID_VOICE_INPUT };
+enum { ID_START = 19, ID_CHORD_MODE = 20, ID_CHORD_TYPE, ID_KEY, ID_SCALE, ID_VOICE, ID_VOICE_INPUT, ID_LOW_STRING = 30 };
 
 /* Как ячейка параметра выглядит и правится: подпись, единица, шаг на 1 px, колесо (с Shift), квант значения.
  * id без строки здесь — подпись из имени параметра, шаги от диапазона. */
@@ -89,11 +89,12 @@ static const pmeta k_pmeta[] = {
     { ID_SCALE,       "SCALE", NULL, 0, 0, 0, 0 },
     { ID_VOICE,       "VOICE", NULL, 0, 0, 0, 0 },
     { ID_VOICE_INPUT, "INPUT", NULL, 0, 0, 0, 0 },
+    { ID_LOW_STRING,  "LOW",   NULL, 0, 0, 0, 0 },   /* этап 27: нижняя струна PWR, E или D */
 };
 
 /* Ячейки вкладок по порядку (ui-concept, раздел 3). */
-static const uint32_t k_chord_ids[] = { ID_CHORD_MODE, ID_CHORD_TYPE, ID_KEY, ID_SCALE, ID_VOICE, ID_VOICE_INPUT,
-                                        STRUM_P_CHORD_CHANGE };
+static const uint32_t k_chord_ids[] = { ID_CHORD_MODE, ID_CHORD_TYPE, ID_KEY, ID_SCALE, ID_VOICE, ID_LOW_STRING,
+                                        ID_VOICE_INPUT, STRUM_P_CHORD_CHANGE };
 static const uint32_t k_feel_ids[] = { STRUM_P_SWING, STRUM_P_HUM_T, STRUM_P_HUM_V, ID_START, STRUM_P_GATE,
                                        STRUM_P_CHORD_WINDOW, STRUM_P_FOLLOW };
 
@@ -189,6 +190,7 @@ static double fget(const strum_step *s, int sf)
     case STRUM_SF_SHAPE: return s->st.shape;
     case STRUM_SF_START: return s->st.start;
     case STRUM_SF_END:   return s->st.end;
+    case STRUM_SF_PALM:  return s->palm;
     default:             return 0;
     }
 }
@@ -200,6 +202,7 @@ static void fset(strum_step *s, int sf, double v)
     case STRUM_SF_SHAPE: s->st.shape = v; break;
     case STRUM_SF_START: s->st.start = v; break;
     case STRUM_SF_END:   s->st.end = v; break;
+    case STRUM_SF_PALM:  s->palm = v >= 0.5; break;
     default: break;
     }
 }
@@ -209,7 +212,9 @@ static void frange(int sf, double *lo, double *hi)
     if (sf == STRUM_SF_TIME)  *hi = 100;
     if (sf == STRUM_SF_SHAPE) *lo = -100, *hi = 100;
     if (sf == STRUM_SF_STR)   *hi = STRUM_STR_N - 1;
+    if (sf == STRUM_SF_PALM)  *hi = 1;
 }
+static bool fabsolute(int sf) { return sf == STRUM_SF_STR || sf == STRUM_SF_PALM; }   /* список: LINK ставит то же */
 static double fppx(int sf) { return sf == STRUM_SF_START || sf == STRUM_SF_END || sf == STRUM_SF_TIME ? 0.5 : 1; }
 
 /* ---------- текст ячеек ---------- */
@@ -221,6 +226,7 @@ static const char *field_label(int sf, int type)
     case STRUM_SF_SHAPE: return "SHAPE";
     case STRUM_SF_START: return type == STRUM_STEP_X ? "VEL" : "START";
     case STRUM_SF_END:   return "END";
+    case STRUM_SF_PALM:  return "PALM";
     default:             return "STR";
     }
 }
@@ -231,6 +237,7 @@ static const char *field_name(int sf)
     case STRUM_SF_SHAPE: return "STROKE SHAPE";
     case STRUM_SF_START: return "VELOCITY START";
     case STRUM_SF_END:   return "VELOCITY END";
+    case STRUM_SF_PALM:  return "PALM MUTE";
     default:             return "STRINGS";
     }
 }
@@ -263,7 +270,7 @@ static void param_text(int idx, double v, char *buf, size_t cap)
 static bool cell_is_list(cellref r)
 {
     if (r.ck == CK_LINK) return true;
-    if (r.ck == CK_FIELD) return r.id == STRUM_SF_STR;
+    if (r.ck == CK_FIELD) return fabsolute(r.id);
     return param_is_list(strum_param_index((uint32_t)r.id));
 }
 
@@ -281,6 +288,7 @@ static void cell_text(strum_gui *g, cellref r, double v, char *buf, size_t cap)
     if (r.ck == CK_FIELD) {
         static const char *const k_str[STRUM_STR_N] = { "ALL", "LOW", "HIGH" };
         if (r.id == STRUM_SF_STR) snprintf(buf, cap, "%s", k_str[(int)v % STRUM_STR_N]);
+        else if (r.id == STRUM_SF_PALM) snprintf(buf, cap, "%s", v >= 0.5 ? "ON" : "OFF");
         else snprintf(buf, cap, "%.0f", v);
         return;
     }
@@ -307,10 +315,11 @@ static int layout_cells(strum_gui *g, cellbox *out)
     if (tab == STRUM_TAB_STROKE) {
         const strum_step *sp = &cur_pat(g)->step[cur_sel(g)];
         if (sp->type == STRUM_STEP_REST) return 0;
-        static const int k_full[] = { STRUM_SF_TIME, STRUM_SF_SHAPE, STRUM_SF_START, STRUM_SF_END, STRUM_SF_STR };
+        static const int k_full[] = { STRUM_SF_TIME, STRUM_SF_SHAPE, STRUM_SF_START, STRUM_SF_END, STRUM_SF_STR,
+                                      STRUM_SF_PALM };
         static const int k_mute[] = { STRUM_SF_START, STRUM_SF_STR };
         const int *f = sp->type == STRUM_STEP_X ? k_mute : k_full;
-        int nf = sp->type == STRUM_STEP_X ? 2 : 5;
+        int nf = sp->type == STRUM_STEP_X ? 2 : 6;
         for (int i = 0; i < nf; ++i) out[n++] = (cellbox){ { CK_FIELD, f[i] }, 0, 0, 0, 0, false, field_label(f[i], sp->type) };
         out[n++] = (cellbox){ { CK_LINK, 0 }, 0, 0, 0, 0, false, "LINK" };
     } else {
@@ -327,6 +336,7 @@ static int layout_cells(strum_gui *g, cellbox *out)
                 if (ids[i] == ID_CHORD_TYPE) off = mode != 1;
                 if (ids[i] == ID_KEY || ids[i] == ID_SCALE) off = mode != 2;
                 if (ids[i] == ID_VOICE) off = mode == 0 && vin == 0;
+                if (ids[i] == ID_LOW_STRING) off = (mode == 0 && vin == 0) || !chordgen_is_pwr((int)P(g, STRUM_I_VOICE));
             }
             if (ids[i] == STRUM_P_GATE) off = P(g, STRUM_I_LEGATO) >= 0.5;   /* этап 23: Legato — длину задаёт следующая нота */
             out[n++] = (cellbox){ { CK_PARAM, (int)ids[i] }, 0, 0, 0, 0, off, NULL };
@@ -646,8 +656,15 @@ static void draw_steps(strum_gui *g, const lanegeo *lg, const strum_pattern *pt,
         bool on = j == sel, h = hov(g, E_STEP, j);
         if (on || h) fill(bx + 1, HDY, cw - 1, HDH, on ? k_dir[t][HI] : C_SELBG);
         uint32_t c = on ? C_BG : h ? k_dir[t][HI] : k_dir[t][MID];
-        if (t == STRUM_STEP_D) arrow(bx + (cw - 9) / 2, 27, true, c);
-        else if (t == STRUM_STEP_U) arrow(bx + (cw - 9) / 2, 27, false, c);
+        int ax = bx + (cw - 9) / 2;
+        if ((t == STRUM_STEP_D || t == STRUM_STEP_U) && sp->palm) {   /* этап 27: ладонь — черта сверху, стрелка ниже */
+            fill(ax, 27, 9, 1, c);
+            for (int r = 0; r < 3; ++r) {
+                int w = t == STRUM_STEP_D ? 7 - 2 * r : 3 + 2 * r;
+                fill(ax + (9 - w) / 2, 29 + r, w, 1, c);
+            }
+        } else if (t == STRUM_STEP_D) arrow(ax, 27, true, c);
+        else if (t == STRUM_STEP_U) arrow(ax, 27, false, c);
         else if (t == STRUM_STEP_X) cross(bx + cw / 2, 29, 2, c);
         else fill(bx + cw / 2 - 1, 29, 2, 2, c);
     }
@@ -1165,7 +1182,7 @@ static bool field_edit(strum_gui *g, int sf, const double base[], double want, b
     for (int j = 0; j < len; ++j) group[j] = j == sel || (g->m.view->link && pt->step[j].type == type);
     double delta = want - base[sel], dmin = -1e9, dmax = 1e9;
     int stuck_lo = -1, stuck_hi = -1;
-    if (sf != STRUM_SF_STR)
+    if (!fabsolute(sf))
         for (int j = 0; j < len; ++j) {
             if (!group[j]) continue;
             if (lo - base[j] > dmin) { dmin = lo - base[j]; stuck_lo = j; }
@@ -1177,7 +1194,7 @@ static bool field_edit(strum_gui *g, int sf, const double base[], double want, b
     bool changed = false;
     for (int j = 0; j < len; ++j) {
         if (!group[j]) continue;
-        double v = sf == STRUM_SF_STR ? want : base[j] + delta;
+        double v = fabsolute(sf) ? want : base[j] + delta;
         if (fget(&pt->step[j], sf) != v) { fset(&pt->step[j], sf, v); changed = true; }
     }
     if (changed) bank_edited(g, first);
@@ -1463,6 +1480,7 @@ static void on_down(strum_gui *g, int x, int y, bool ctrl, bool dbl)
             ns.st.shape = sp->st.shape;                 /* их не читают, по кругу они не теряются */
             ns.pick = sp->pick;                         /* этап 20: номера — моменты, при D ↔ U не зеркалятся */
             memcpy(ns.ord, sp->ord, sizeof ns.ord);
+            ns.palm = sp->palm;                         /* этап 27: ладонь у X и паузы не читается, по кругу остаётся */
             *sp = ns;
             bank_edited(g, true);
         }

@@ -245,8 +245,8 @@ int main(int argc, char **argv)
     CHECK(pa && st && np, "нет params/state/note-ports");
     /* этап 3: id 2-9 ушли, 13 — Chord Change; этап 4: 14 — Slot; этап 5: 15-18 — Swing, Hum T, Hum V, Follow;
      * этап 6: 19 — Start; этап 7: 20-25 — генератор аккордов */
-    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29 };   /* 26 — Hum T, этап 14; 27 — Thru, этап 15; 28 — 12 Strings, этап 19; 29 — Legato, этап 23 */
-    enum { NP = 20 };
+    static const clap_id ids[] = { 1, 10, 11, 12, 13, 14, 15, 26, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30 };   /* 26 — Hum T, этап 14; 27 — Thru, этап 15; 28 — 12 Strings, этап 19; 29 — Legato, этап 23; 30 — Low String, этап 27 */
+    enum { NP = 21 };
     CHECK(pa->count(p) == NP, "параметров %u, ждали %d", pa->count(p), NP);
     for (uint32_t i = 0; i < pa->count(p) && i < NP; ++i) {
         clap_param_info_t inf; pa->get_info(p, i, &inf);
@@ -274,7 +274,7 @@ int main(int argc, char **argv)
       pa->value_to_text(p, 15, 50, txt, sizeof txt); CHECK(!strcmp(txt, "50 %"), "текст Swing 50: %s", txt);
       pa->value_to_text(p, 26, 12, txt, sizeof txt); CHECK(!strcmp(txt, "12.0 %"), "текст Hum T 12: %s", txt);
       double dummy; CHECK(!pa->get_value(p, 16, &dummy), "id 16 (Hum T в мс) ещё отвечает"); }
-    { static const double mx[6] = { 2, 10, 11, 1, 1, 1 };
+    { static const double mx[6] = { 2, 10, 11, 1, 3, 1 };   /* Voice: 2 PWR, 3 PWR2 (этап 27) */
       for (int i = 0; i < 6; ++i) {
           clap_param_info_t inf; pa->get_info(p, 11 + i, &inf);   /* после Start (индекс 10) */
           CHECK(inf.min_value == 0 && inf.max_value == mx[i] && (inf.flags & CLAP_PARAM_IS_ENUM) && (inf.flags & CLAP_PARAM_IS_STEPPED),
@@ -283,6 +283,11 @@ int main(int argc, char **argv)
       double v;
       pa->value_to_text(p, 21, 4, txt, sizeof txt); CHECK(!strcmp(txt, "MIN7"), "текст Chord Type 4: %s", txt);
       pa->value_to_text(p, 25, 1, txt, sizeof txt); CHECK(!strcmp(txt, "VOICED"), "текст Voice Input 1: %s", txt);
+      pa->value_to_text(p, 24, 2, txt, sizeof txt); CHECK(!strcmp(txt, "PWR"), "текст Voice 2: %s", txt);
+      pa->value_to_text(p, 24, 3, txt, sizeof txt); CHECK(!strcmp(txt, "PWR2"), "текст Voice 3: %s", txt);
+      { clap_param_info_t li; pa->get_info(p, 20, &li);   /* этап 27: Low String — список E, D */
+        CHECK(li.id == 30 && li.max_value == 1 && (li.flags & CLAP_PARAM_IS_ENUM), "Low String: id %u", li.id); }
+      pa->value_to_text(p, 30, 1, txt, sizeof txt); CHECK(!strcmp(txt, "D"), "текст Low String 1: %s", txt);
       CHECK(pa->text_to_value(p, 22, "F#", &v) && v == 6, "Key из текста F#"); }
     { clap_param_info_t inf; pa->get_info(p, 17, &inf);   /* этап 15: Thru — вкл/выкл, не bypass хоста */
       CHECK(inf.id == 27 && inf.min_value == 0 && inf.max_value == 1 && inf.default_value == 0 && (inf.flags & CLAP_PARAM_IS_STEPPED)
@@ -340,12 +345,12 @@ int main(int argc, char **argv)
             "Thru: в сэмпл входа on %d off %d, между %d, в сэмпл выхода off %d", on_a, off_a, on_mid, off_b);
       check_pairs("Thru"); }
 
-    /* этап 7: Chord Mode TYPE, MIN, GTR / PIANO; одна клавиша A (57) на канале 3 — удары по нотам генератора на
+    /* этап 7: Chord Mode TYPE, MIN, GTR / PIANO (этап 27: и PWR); одна клавиша A (57) на канале 3 — удары по нотам генератора на
      * канале 3; 1/4, 120 BPM, 4 удара */
     printf("генератор аккордов: A MIN от одной клавиши, канал 3\n");
-    for (int v = 0; v < 2; ++v) {
-        static const int G[2][5] = { { 45, 52, 57, 60, 64 }, { 57, 60, 64, 69 } };   /* макет v4, tools/test/mockup_chords.h */
-        int ng = v ? 4 : 5;
+    for (int v = 0; v < 3; ++v) {
+        static const int G[3][5] = { { 45, 52, 57, 60, 64 }, { 57, 60, 64, 69 }, { 45, 52, 57 } };   /* макет v4, tools/test/mockup_chords.h; PWR — A5 */
+        int ng = v == 2 ? 3 : v ? 4 : 5;
         sev eg[8]; int n = 0;
         eg[n++] = (sev){ 0, 2, 20, 1 }; eg[n++] = (sev){ 0, 2, 21, 1 }; eg[n++] = (sev){ 0, 2, 24, v };
         eg[n++] = (sev){ 0, 0, 57, 0.8 }; eg[n++] = (sev){ 2, 1, 57, 0 };
@@ -359,7 +364,7 @@ int main(int argc, char **argv)
             bad += !in || g_rec[i].ch != 3;
         }
         CHECK(bad == 0 && ons_in(120, 0, 3) == 4 * ng, "%s: note-on %d (ждали %d), чужих нот или каналов %d",
-              v ? "PIANO" : "GTR", ons_in(120, 0, 3), 4 * ng, bad);
+              v == 2 ? "PWR" : v ? "PIANO" : "GTR", ons_in(120, 0, 3), 4 * ng, bad);
         check_pairs("генератор аккордов");
     }
 

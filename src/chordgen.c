@@ -47,7 +47,9 @@ static int push(int *out, int n, int note)
     return n + 1;
 }
 
-int chordgen_voice(int voice, int root, const int *ivs, int niv, int out[STRUM_CHORD_NOTES])
+bool chordgen_is_pwr(int voice) { return voice == STRUM_VOICE_PWR || voice == STRUM_VOICE_PWR2; }
+
+int chordgen_voice(int voice, bool drop, int root, const int *ivs, int niv, int out[STRUM_CHORD_NOTES])
 {
     int n = 0;
     if (voice == STRUM_VOICE_PIANO) {                         /* плотно: 48 + тоника, интервалы, октава */
@@ -55,6 +57,13 @@ int chordgen_voice(int voice, int root, const int *ivs, int niv, int out[STRUM_C
         for (int i = 0; i < niv && n < STRUM_CHORD_NOTES; ++i) n = push(out, n, base + ivs[i]);
         if (n < STRUM_CHORD_NOTES) n = push(out, n, base + 12);
         return n;
+    }
+    if (chordgen_is_pwr(voice)) {   /* этап 27: тоника на нижней струне или на A, где лад меньше (E 0-4 / A 0-6; */
+        int low = drop ? STRUM_DROP_LO : k_tuning[0];               /* Drop D: D 0-6 / A 0-4), квинта и октава на */
+        int fe = pc_of(root - low), fa = pc_of(root - k_tuning[1]); /* двух следующих струнах; 38-63 */
+        int base = fe <= fa ? low + fe : k_tuning[1] + fa;
+        out[0] = base; out[1] = base + 7; out[2] = base + 12;
+        return voice == STRUM_VOICE_PWR2 ? 2 : 3;
     }
     /* GTR: бас — тоника на одной из трёх нижних струн, ладом 0..3 (иначе — самым низким ладом); выше — по струне
      * нота аккорда в окне ладов около баса, сначала новая нота аккорда, затем ниже лад. */
@@ -87,10 +96,11 @@ int chordgen_voice(int voice, int root, const int *ivs, int niv, int out[STRUM_C
     return n;
 }
 
-void chordgen_octave(int voice, int key, int *notes, int n)
+void chordgen_octave(int voice, bool drop, int key, int *notes, int n)
 {
     if (n <= 0) return;
-    int lo = voice == STRUM_VOICE_GTR ? STRUM_GTR_LO : 0, hi = voice == STRUM_VOICE_GTR ? STRUM_GTR_HI : 127;
+    bool gtr = voice != STRUM_VOICE_PIANO;                          /* GTR и PWR — гитарный предел */
+    int lo = drop && chordgen_is_pwr(voice) ? STRUM_DROP_LO : gtr ? STRUM_GTR_LO : 0, hi = gtr ? STRUM_GTR_HI : 127;
     int mn = notes[0], mx = notes[0];
     for (int i = 1; i < n; ++i) { if (notes[i] < mn) mn = notes[i]; if (notes[i] > mx) mx = notes[i]; }
     int want = clampi(key, 0, 127) / 12 - 4;                        /* 48-59 → 0 */
