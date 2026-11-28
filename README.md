@@ -145,8 +145,15 @@ stroke swells from the bass; the up stroke's END goes down to 10 — it fades to
 
 The **STROKE** tab shows the same as numbers for the selected step: TIME (share of the step), SHAPE, START, END,
 **STR** (which strings: ALL — all, LOW — the three low ones, HIGH — the three high ones), **PALM** (palm mute, see
-"Electric guitar") and **LINK**. With LINK ON,
-editing one stroke moves every stroke of the same direction in the slot.
+"Electric guitar") and **LINK**.
+
+- **LINK OFF** — every stroke is set on its own: an edit changes only the selected step.
+- **LINK ON** — editing one stroke moves every stroke of the same kind in the slot: down moves all downs, up all ups,
+  a mute all mutes. Numbers shift by the same amount rather than becoming equal: if the down strokes have different END
+  values and you add 10 to one, every down stroke gets +10 and the differences between them stay. STR and PALM are set
+  to the same value on all of them.
+- The shift stops when any stroke of the group reaches its limit; the bottom line of the window says which one, for
+  example "LINK: STEP 5 IS AT 127".
 
 A mute is a short "chuck" on all strings; it only has a velocity and a string choice.
 
