@@ -1898,15 +1898,6 @@ static void readme_shots(void)
     g_dt = RM_FRAME;
     y.now->set(y.p, (double)(t0 + 4 * 24000 + 5200));   /* шапка: середина удара вниз, шаг 5 */
     shot(&y, "hero", 0);
-    /* смена слота на ходу: 8 → 1 … 8 */
-    g_mx = 400; g_my = 60;
-    click(&y, 164 + 18 * 7 + 8, 12, 0);
-    f = 0;
-    for (int s = 0; s < 8; ++s) {
-        glide(&y, 164 + 18 * s + 8, 12, 3, "slots_%03d", &f);
-        click(&y, 164 + 18 * s + 8, 12, 0);
-        hold(&y, 13, "slots_%03d", &f);   /* ~2 шага 1/4 на слот */
-    }
     for (int i = 0; i < 6; ++i) push_note(false, 0, G6[i]);
     g_mx = 470; g_my = 230;
     for (int i = 0; i < 40; ++i) tick(&y);         /* отзвучало: имена — последний аккорд */
@@ -1953,6 +1944,31 @@ static void readme_shots(void)
     glide(&y, 200, 120, 3, "legato_%03d", &f);
     hold(&y, 15, "legato_%03d", &f);
     click(&y, 43, 33, 0);
+    /* смена слота на ходу: 1 … 8, после перебора (слот 1 играет перебор); TIME 70 % у ударов всех слотов */
+    for (int sl = 0; sl < 8; ++sl) {
+        click(&y, 164 + 18 * sl + 8, 12, 0);
+        read_state(&y);
+        strum_pattern sp = g_bank.slot[sl];
+        for (int k = sp.len - 1; k >= 0; --k) {     /* выбор с конца: щелчок по уже выбранному шагу сменил бы тип */
+            if (sp.step[k].type != STRUM_STEP_D && sp.step[k].type != STRUM_STEP_U) continue;
+            click(&y, 52 + k * 404 / sp.len + 4, 100, 0);
+            rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6)));
+            keys(&y, "70"); key_code(&y, 2);
+        }
+    }
+    g_mx = 400; g_my = 60;
+    click(&y, 164 + 18 * 7 + 8, 12, 0);
+    for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
+    g_dt = RM_FRAME / 2;                            /* замедление в 2 раза */
+    f = 0;
+    for (int s = 0; s < 8; ++s) {
+        glide(&y, 164 + 18 * s + 8, 12, 4, "slots_%03d", &f);
+        click(&y, 164 + 18 * s + 8, 12, 0);
+        hold(&y, 24, "slots_%03d", &f);             /* ~2 шага 1/4 на слот, в GIF ~2 с */
+    }
+    for (int i = 0; i < 6; ++i) push_note(false, 0, G6[i]);
+    g_dt = RM_FRAME;
+    for (int i = 0; i < 40; ++i) tick(&y);
     /* генератор: MODE SCALE, до мажор — клавиши C D E F G A дают C Dm Em F G Am */
     click(&y, 164 + 36 + 8, 12, 0);                 /* слот 3: TIME 70 %, перебор струн виден */
     g_dt = RM_FRAME / 2;                            /* замедление в 2 раза */
