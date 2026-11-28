@@ -1867,15 +1867,15 @@ static void readme_shots(void)
     g_cur = fopen(cp, "w");
     static const int G6[6] = { 43, 47, 50, 55, 59, 67 };   /* G мажор, 6 струн */
     g_tempo = 120; g_core = 0; reset_out();
-    push_param(STRUM_P_DIVISION, 3); push_param(STRUM_P_SLOT, 2);          /* 1/8, слот 3: D U X U D U X U */
+    push_param(STRUM_P_DIVISION, 2); push_param(STRUM_P_SLOT, 2);          /* 1/4, слот 3: D U X U D U X U — на 1/8 бой мелькает */
     live_block(&y, 256);
     for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
     long long t0 = g_core;
     g_rt = t0 - RM_FRAME + 1;
     int f = 0;
     g_mx = -1;
-    hold(&y, 60, "play_%03d", &f);                  /* 2 такта по 1/8: бегунок по ленте */
-    y.now->set(y.p, (double)(t0 + 8 * 12000 + 2600));   /* шапка: середина удара вниз второго такта */
+    hold(&y, 60, "play_%03d", &f);                  /* 8 шагов по 1/4 = 4 с: бегунок проходит ленту, GIF замыкается */
+    y.now->set(y.p, (double)(t0 + 4 * 24000 + 5200));   /* шапка: середина удара вниз, шаг 5 */
     shot(&y, "hero", 0);
     /* смена слота на ходу: 8 → 1 … 8 */
     g_mx = 400; g_my = 60;
@@ -1884,7 +1884,7 @@ static void readme_shots(void)
     for (int s = 0; s < 8; ++s) {
         glide(&y, 164 + 18 * s + 8, 12, 3, "slots_%03d", &f);
         click(&y, 164 + 18 * s + 8, 12, 0);
-        hold(&y, 7, "slots_%03d", &f);
+        hold(&y, 13, "slots_%03d", &f);   /* ~2 шага 1/4 на слот */
     }
     for (int i = 0; i < 6; ++i) push_note(false, 0, G6[i]);
     g_mx = 470; g_my = 230;
