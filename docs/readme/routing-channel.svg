@@ -8,23 +8,19 @@
       <path d="M0,0 L10,5 L0,10 z" fill="#50B8D8"/>
     </marker>
   </defs>
-  <text x="20" y="34" fill="#9A9086" font-size="13">МНОГОКАНАЛЬНЫЙ ИНСТРУМЕНТ · ДОРОЖКА-ПРОКЛАДКА НА КАНАЛ</text>
-
-  <!-- дорожка 1 -->
+  <text x="20" y="34" fill="#9A9086" font-size="13">MULTI-CHANNEL INSTRUMENT · PASS-THROUGH TRACK PER CHANNEL</text>
   <rect x="20" y="52" width="200" height="120" fill="#201D1A" stroke="#4A443D"/>
-  <text x="34" y="76" fill="#9A9086" font-size="13">ДОРОЖКА 1</text>
+  <text x="34" y="76" fill="#9A9086" font-size="13">TRACK 1</text>
   <rect x="34" y="88" width="172" height="36" fill="#121110" stroke="#F0A040"/>
   <text x="48" y="111" fill="#ECE4D8" font-size="15">STRUM</text>
-  <text x="34" y="150" fill="#ECE4D8" font-size="13">клип с аккордами</text>
+  <text x="34" y="150" fill="#ECE4D8" font-size="13">chord clip</text>
 
   <line x1="220" y1="106" x2="272" y2="106" stroke="#F0A040" stroke-width="2" marker-end="url(#a)"/>
-
-  <!-- прокладка -->
   <rect x="278" y="52" width="210" height="120" fill="#201D1A" stroke="#4A443D"/>
-  <text x="292" y="76" fill="#9A9086" font-size="13">ДОРОЖКА 2 · пустая</text>
+  <text x="292" y="76" fill="#9A9086" font-size="13">TRACK 2 · empty</text>
   <text x="292" y="100" fill="#9A9086" font-size="12">MIDI From</text>
   <text x="380" y="100" fill="#ECE4D8" font-size="12">1-MIDI</text>
-  <text x="292" y="118" fill="#9A9086" font-size="12">второе поле</text>
+  <text x="292" y="118" fill="#9A9086" font-size="12">second field</text>
   <text x="380" y="118" fill="#ECE4D8" font-size="12">STRUM</text>
   <text x="292" y="136" fill="#9A9086" font-size="12">Monitor</text>
   <text x="380" y="136" fill="#ECE4D8" font-size="12">In</text>
@@ -32,16 +28,14 @@
   <text x="380" y="154" fill="#50B8D8" font-size="12">3 · Ch. 2</text>
 
   <line x1="488" y1="106" x2="540" y2="106" stroke="#50B8D8" stroke-width="2" marker-end="url(#b)"/>
-
-  <!-- многоканальный инструмент -->
   <rect x="546" y="52" width="194" height="120" fill="#201D1A" stroke="#4A443D"/>
-  <text x="560" y="76" fill="#9A9086" font-size="13">ДОРОЖКА 3</text>
+  <text x="560" y="76" fill="#9A9086" font-size="13">TRACK 3</text>
   <rect x="560" y="88" width="166" height="36" fill="#121110" stroke="#4A443D"/>
-  <text x="572" y="111" fill="#ECE4D8" font-size="14">Kontakt и т.п.</text>
-  <text x="560" y="144" fill="#9A9086" font-size="12">Ch. 1  другая партия</text>
-  <text x="560" y="162" fill="#50B8D8" font-size="12">Ch. 2  гитара от STRUM</text>
+  <text x="572" y="111" fill="#ECE4D8" font-size="14">Kontakt etc.</text>
+  <text x="560" y="144" fill="#9A9086" font-size="12">Ch. 1  another part</text>
+  <text x="560" y="162" fill="#50B8D8" font-size="12">Ch. 2  guitar from STRUM</text>
 
-  <text x="20" y="204" fill="#9A9086" font-size="12">Прокладка нужна, потому что у дорожки с STRUM нет MIDI To: STRUM стоит на ней</text>
-  <text x="20" y="222" fill="#9A9086" font-size="12">как инструмент. Пустая дорожка берёт его ноты и отдаёт их на нужный канал.</text>
-  <text x="20" y="246" fill="#9A9086" font-size="12">Ещё партия — ещё пара: STRUM на своей дорожке и своя прокладка на свой канал.</text>
+  <text x="20" y="204" fill="#9A9086" font-size="12">The pass-through is needed: the STRUM track has no MIDI To, because STRUM sits</text>
+  <text x="20" y="222" fill="#9A9086" font-size="12">on it as an instrument. The empty track takes its notes and sends them to a channel.</text>
+  <text x="20" y="246" fill="#9A9086" font-size="12">One more part, one more pair: its own STRUM track and pass-through on its own channel.</text>
 </svg>

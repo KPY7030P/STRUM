@@ -5,29 +5,23 @@
       <path d="M0,0 L10,5 L0,10 z" fill="#F0A040"/>
     </marker>
   </defs>
-  <text x="24" y="36" fill="#9A9086" font-size="13">ABLETON LIVE · ДВЕ ДОРОЖКИ</text>
-
-  <!-- дорожка 1 -->
+  <text x="24" y="36" fill="#9A9086" font-size="13">ABLETON LIVE · TWO TRACKS</text>
   <rect x="24" y="56" width="300" height="164" fill="#201D1A" stroke="#4A443D"/>
-  <text x="40" y="82" fill="#9A9086" font-size="13">ДОРОЖКА 1 · MIDI</text>
+  <text x="40" y="82" fill="#9A9086" font-size="13">TRACK 1 · MIDI</text>
   <rect x="40" y="96" width="268" height="40" fill="#121110" stroke="#F0A040"/>
-  <text x="54" y="122" fill="#ECE4D8" font-size="15">STRUM  (как инструмент)</text>
-  <text x="40" y="164" fill="#ECE4D8" font-size="13">клип с аккордами</text>
-  <text x="40" y="184" fill="#ECE4D8" font-size="13">или клавиатура, Arm</text>
-  <text x="40" y="206" fill="#9A9086" font-size="12">звука нет: STRUM только играет ноты</text>
-
-  <!-- поток нот -->
+  <text x="54" y="122" fill="#ECE4D8" font-size="15">STRUM  (as instrument)</text>
+  <text x="40" y="164" fill="#ECE4D8" font-size="13">chord clip</text>
+  <text x="40" y="184" fill="#ECE4D8" font-size="13">or keyboard, Arm</text>
+  <text x="40" y="206" fill="#9A9086" font-size="12">no sound: STRUM only plays notes</text>
   <line x1="324" y1="116" x2="430" y2="116" stroke="#F0A040" stroke-width="2" marker-end="url(#a)"/>
-  <text x="338" y="106" fill="#F0A040" font-size="12">ноты боя</text>
-
-  <!-- дорожка 2 -->
+  <text x="338" y="106" fill="#F0A040" font-size="12">strum notes</text>
   <rect x="436" y="56" width="300" height="164" fill="#201D1A" stroke="#4A443D"/>
-  <text x="452" y="82" fill="#9A9086" font-size="13">ДОРОЖКА 2 · MIDI</text>
+  <text x="452" y="82" fill="#9A9086" font-size="13">TRACK 2 · MIDI</text>
   <rect x="452" y="96" width="268" height="40" fill="#121110" stroke="#4A443D"/>
-  <text x="466" y="122" fill="#ECE4D8" font-size="15">Инструмент (любой)</text>
+  <text x="466" y="122" fill="#ECE4D8" font-size="15">Instrument (any)</text>
   <text x="452" y="164" fill="#9A9086" font-size="13">MIDI From</text>
   <text x="560" y="164" fill="#ECE4D8" font-size="13">1-MIDI</text>
-  <text x="452" y="184" fill="#9A9086" font-size="13">второе поле</text>
+  <text x="452" y="184" fill="#9A9086" font-size="13">second field</text>
   <text x="560" y="184" fill="#ECE4D8" font-size="13">STRUM</text>
   <text x="452" y="204" fill="#9A9086" font-size="13">Monitor</text>
   <text x="560" y="204" fill="#ECE4D8" font-size="13">In</text>
