@@ -2014,6 +2014,31 @@ static void readme_shots(void)
     g_dt = RM_FRAME;
     push_param(STRUM_P_SWING, 0);
     click(&y, k_tab_x[1], 160, 0);
+    /* громкость: удары вниз слота 3 во время боя — END вниз (к верху тише), START вниз (нарастает от баса) */
+    for (int i = 0; i < 4; ++i) tick(&y);
+    g_dt = RM_FRAME / 2;
+    {
+        strum_pattern pt; int px, py;
+        f = 0;
+        g_mx = 300; g_my = 230;
+        hold(&y, 10, "vel_%03d", &f);
+        read_state(&y); pt = g_bank.slot[2];
+        note_at(&pt, 0, -1, &px, &py);
+        glide(&y, px, py, 5, "vel_%03d", &f);
+        film_drag(&y, px, py, 0, 80, 14, "vel_%03d", &f);           /* END: 2 px на единицу силы */
+        glide(&y, 300, 230, 4, "vel_%03d", &f);
+        hold(&y, 32, "vel_%03d", &f);
+        read_state(&y); pt = g_bank.slot[2];
+        note_at(&pt, 0, -1, &px, &py);
+        glide(&y, px, py, 5, "vel_%03d", &f);
+        film_drag(&y, px, py, 0, -80, 14, "vel_%03d", &f);          /* END обратно */
+        note_at(&pt, 0, 0, &px, &py);
+        glide(&y, px, py, 5, "vel_%03d", &f);
+        film_drag(&y, px, py, 0, 100, 16, "vel_%03d", &f);          /* START тише: от баса нарастает */
+        glide(&y, 300, 230, 4, "vel_%03d", &f);
+        hold(&y, 32, "vel_%03d", &f);
+    }
+    g_dt = RM_FRAME;
     /* статика: 12 струн, Thru — во время боя, имена держимого аккорда */
     click(&y, 164 + 18 + 8, 12, 0);
     for (int i = 0; i < 8; ++i) tick(&y);
@@ -2053,6 +2078,28 @@ static void readme_shots(void)
         film_drag(&y, px, py, 0, 24, 8, "stroke_%03d", &f);                      /* первый столбик вниз — START тише */
         glide(&y, 300, 230, 4, "stroke_%03d", &f);
         hold(&y, 15, "stroke_%03d", &f);
+    }
+    /* шаги: щелчки по значку меняют тип по кругу, − / + — длина рисунка; слот 8, бой стоит */
+    {
+        click(&y, 164 + 18 * 7 + 8, 12, 0);
+        tick(&y);
+        read_state(&y);
+        int len = g_bank.slot[7].len;
+        f = 0;
+        g_mx = 300; g_my = 230;
+        hold(&y, 8, "steps_%03d", &f);
+        int ix = 52 + 404 / len + 404 / len / 2;    /* значок шага 2 */
+        glide(&y, ix, 30, 6, "steps_%03d", &f);
+        for (int i = 0; i < 5; ++i) {               /* выбор, затем тип: пауза → вниз → вверх → глушение → пауза */
+            click(&y, ix, 30, 0);
+            hold(&y, 12, "steps_%03d", &f);
+        }
+        glide(&y, 475, 44, 6, "steps_%03d", &f);
+        for (int i = 0; i < 2; ++i) { click(&y, 475, 44, 0); hold(&y, 12, "steps_%03d", &f); }
+        glide(&y, 461, 44, 4, "steps_%03d", &f);
+        for (int i = 0; i < 2; ++i) { click(&y, 461, 44, 0); hold(&y, 12, "steps_%03d", &f); }
+        glide(&y, 300, 230, 5, "steps_%03d", &f);
+        hold(&y, 10, "steps_%03d", &f);
     }
     fclose(g_cur);
     close_inst(&y);

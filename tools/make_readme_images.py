@@ -93,7 +93,7 @@ def main():
     gif(os.path.join(OUT, "slots.gif"), [rim(frame(cur, n)) for n in seq(cur, "slots")], 1000)
     gif(os.path.join(OUT, "order.gif"), [rim(frame(cur, n, (0, 22, 240, 154), 2)) for n in seq(cur, "order")], 1500, 100)   # медленнее: правка номеров читается
     gif(os.path.join(OUT, "legato.gif"), [rim(frame(cur, n)) for n in seq(cur, "legato")], 1000)
-    for n in ("stroke", "chord", "feel"):
+    for n in ("stroke", "chord", "feel", "vel", "steps"):
         gif(os.path.join(OUT, n + ".gif"), [rim(frame(cur, m)) for m in seq(cur, n)], 1000)
     total = 0
     for f in sorted(os.listdir(OUT)):
