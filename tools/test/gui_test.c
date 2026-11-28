@@ -1906,6 +1906,8 @@ static void readme_shots(void)
     tick(&y);
     rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6)));   /* TIME шага 1 = 90 %: перебор на весь шаг */
     keys(&y, "90"); key_code(&y, 2);
+    for (int i = 0; i < 3; ++i) click(&y, 52 + 404 / 2 + 4, 30, 0);    /* значок шага 2: выбор, вверх → глушение → пауза: виден только перебор */
+    click(&y, 52 + 4, 100, 0);                      /* снова шаг 1 */
     tick(&y);
     for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);   /* перебор, Legato и слоты — во время боя */
     g_dt = RM_FRAME / 2;                            /* замедление в 2 раза */

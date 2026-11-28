@@ -67,13 +67,13 @@ def rim(im, pad=0):
     return out
 
 
-def gif(path, frames, last_ms=0):
+def gif(path, frames, last_ms=0, ms=FPS_MS):
     big = Image.new("RGB", (frames[0].width, frames[0].height * len(frames[::6])))
     for i, f in enumerate(frames[::6]):
         big.paste(f, (0, i * f.height))
     pal = big.quantize(colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
-    dur = [FPS_MS] * len(q)
+    dur = [ms] * len(q)
     if last_ms:
         dur[-1] = last_ms
     q[0].save(path, save_all=True, append_images=q[1:], duration=dur, loop=0, optimize=False, disposal=1)
@@ -91,7 +91,7 @@ def main():
         rim(frame(cur, n)).save(os.path.join(OUT, n + ".png"), optimize=True)
     gif(os.path.join(OUT, "play.gif"), [rim(frame(cur, n, (0, 0, 480, 152))) for n in seq(cur, "play")])
     gif(os.path.join(OUT, "slots.gif"), [rim(frame(cur, n)) for n in seq(cur, "slots")], 1000)
-    gif(os.path.join(OUT, "order.gif"), [rim(frame(cur, n, (0, 22, 240, 154), 2)) for n in seq(cur, "order")], 1500)
+    gif(os.path.join(OUT, "order.gif"), [rim(frame(cur, n, (0, 22, 240, 154), 2)) for n in seq(cur, "order")], 1500, 100)   # медленнее: правка номеров читается
     gif(os.path.join(OUT, "legato.gif"), [rim(frame(cur, n)) for n in seq(cur, "legato")], 1000)
     for n in ("stroke", "chord", "feel"):
         gif(os.path.join(OUT, n + ".gif"), [rim(frame(cur, m)) for m in seq(cur, n)], 1000)
