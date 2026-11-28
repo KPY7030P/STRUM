@@ -1915,13 +1915,14 @@ static void readme_shots(void)
     glide(&y, 25, 32, 4, "order_%03d", &f);
     click(&y, 25, 32, 0);
     hold(&y, 6, "order_%03d", &f);
-    static const int rows[5] = { 1, 2, 3, 4, 5 }, dys[5] = { 16, 24, 16, 16, 16 };   /* 1 2 3 4 5 6 → 1 0 0 2 3 4 */
+    static const int rows[5] = { 1, 2, 3, 4, 5 }, dys[5] = { 16, -8, 16, 0, 24 };    /* 8 px на номер, вниз — меньше: 1 2 3 4 5 6 → 1 0 4 2 5 3 */
     for (int r = 0; r < 5; ++r) {
-        int ry = 52 + 18 * rows[r];
+        if (!dys[r]) continue;
+        int ry = 52 + 18 * rows[r], sg = dys[r] > 0 ? 1 : -1;
         glide(&y, 153, ry, 3, "order_%03d", &f);
         down(&y, 153, ry, 0);
-        for (int d = 4; d <= dys[r]; d += 4) {
-            g_my = ry + d;
+        for (int d = 4; d <= dys[r] * sg; d += 4) {
+            g_my = ry + d * sg;
             move(&y, 153, g_my, MK_LBUTTON);
             tick(&y);
             g_mx = -2;                              /* shot без move: протяжка уже отправлена */
