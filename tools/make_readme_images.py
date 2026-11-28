@@ -54,6 +54,7 @@ def frame(cur, name, crop=None, zoom=1):
     if zoom != 1:
         im = im.resize((im.width * zoom, im.height * zoom), Image.NEAREST)
     x, y = cur.get(name, (-1, -1))
+    y = min(y, oy + im.height // (S * zoom) - 4)   # протяжка ниже окна: курсор у нижнего края
     if x >= 0:
         k = S * zoom
         arrow(im, (x - ox) * k + k // 2, (y - oy) * k + k // 2, 1 if k <= 2 else 2)
