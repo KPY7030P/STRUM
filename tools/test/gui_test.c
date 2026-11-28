@@ -1750,8 +1750,156 @@ static void t_release_clean(const char *test_path, const char *rel_clap)
     }
 }
 
+/* ---------- кадры для README (этап 26): gui_test.exe --readme <папка> [STRUM_test.clap] ----------
+ * Не тест: окно в масштабе 2 играет и правится мышью, кадры — BMP в папку, положение курсора (логические пиксели) —
+ * в cursor.txt. GIF и PNG из них собирает tools/make_readme_images.py. */
+static FILE *g_cur;
+static int g_mx = 470, g_my = 230;                 /* курсор мыши в кадре; < 0 — без курсора */
+static void shot(inst *x, const char *fmt, int n)
+{
+    char name[64];
+    snprintf(name, sizeof name, fmt, n);
+    timer(x);
+    if (g_mx >= 0) move(x, g_mx, g_my, 0);
+    grab(x);
+    save_bmp(name);
+    if (g_cur) fprintf(g_cur, "%s %d %d\n", name, g_mx, g_my);
+}
+#define RM_FRAME 3200                              /* 15 кадров в секунду при 48 кГц */
+static long long g_rt;                             /* «сейчас» кадров */
+static void tick(inst *x)                          /* кадр вперёд по времени: ядро играет, окно смотрит в g_rt */
+{
+    g_rt += RM_FRAME;
+    live_until(x, g_rt);
+    x->now->set(x->p, (double)g_rt);
+}
+static void glide(inst *x, int tx, int ty, int n, const char *fmt, int *f)   /* курсор едет к (tx, ty) за n кадров */
+{
+    int sx = g_mx, sy = g_my;
+    for (int i = 1; i <= n; ++i) { g_mx = sx + (tx - sx) * i / n; g_my = sy + (ty - sy) * i / n; tick(x); shot(x, fmt, (*f)++); }
+}
+static void hold(inst *x, int n, const char *fmt, int *f) { for (int i = 0; i < n; ++i) { tick(x); shot(x, fmt, (*f)++); } }
+
+static void readme_shots(void)
+{
+    inst y = open_inst(true);
+    if (!open_window(&y, 2) || !y.now) { printf("окно не открылось\n"); return; }
+    char cp[1024];
+    snprintf(cp, sizeof cp, "%s\\cursor.txt", g_dir);
+    g_cur = fopen(cp, "w");
+    static const int G6[6] = { 43, 47, 50, 55, 59, 67 };   /* G мажор, 6 струн */
+    g_tempo = 120; g_core = 0; reset_out();
+    push_param(STRUM_P_DIVISION, 3); push_param(STRUM_P_SLOT, 2);          /* 1/8, слот 3: D U X U D U X U */
+    live_block(&y, 256);
+    for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
+    long long t0 = g_core;
+    g_rt = t0 - RM_FRAME + 1;
+    int f = 0;
+    g_mx = -1;
+    hold(&y, 60, "play_%03d", &f);                  /* 2 такта по 1/8: бегунок по ленте */
+    y.now->set(y.p, (double)(t0 + 8 * 12000 + 2600));   /* шапка: середина удара вниз второго такта */
+    shot(&y, "hero", 0);
+    /* смена слота на ходу: 8 → 1 … 8 */
+    g_mx = 400; g_my = 60;
+    click(&y, 164 + 18 * 7 + 8, 12, 0);
+    f = 0;
+    for (int s = 0; s < 8; ++s) {
+        glide(&y, 164 + 18 * s + 8, 12, 3, "slots_%03d", &f);
+        click(&y, 164 + 18 * s + 8, 12, 0);
+        hold(&y, 7, "slots_%03d", &f);
+    }
+    for (int i = 0; i < 6; ++i) push_note(false, 0, G6[i]);
+    g_mx = 470; g_my = 230;
+    for (int i = 0; i < 40; ++i) tick(&y);         /* отзвучало: имена — последний аккорд */
+    /* перебор: номера протяжкой, слот 1 шаг 1 */
+    click(&y, 164 + 8, 12, 0);
+    tick(&y);
+    rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6)));   /* TIME шага 1 = 90 %: перебор на весь шаг */
+    keys(&y, "90"); key_code(&y, 2);
+    tick(&y);
+    f = 0;
+    g_mx = 200; g_my = 120;
+    hold(&y, 4, "order_%03d", &f);
+    glide(&y, 25, 32, 4, "order_%03d", &f);
+    click(&y, 25, 32, 0);
+    hold(&y, 6, "order_%03d", &f);
+    static const int rows[5] = { 1, 2, 3, 4, 5 }, dys[5] = { 16, 24, 16, 16, 16 };   /* 1 2 3 4 5 6 → 1 0 0 2 3 4 */
+    for (int r = 0; r < 5; ++r) {
+        int ry = 52 + 18 * rows[r];
+        glide(&y, 153, ry, 3, "order_%03d", &f);
+        down(&y, 153, ry, 0);
+        for (int d = 4; d <= dys[r]; d += 4) {
+            g_my = ry + d;
+            move(&y, 153, g_my, MK_LBUTTON);
+            tick(&y);
+            g_mx = -2;                              /* shot без move: протяжка уже отправлена */
+            timer(&y); grab(&y);
+            char name[64]; snprintf(name, sizeof name, "order_%03d", f++); save_bmp(name);
+            fprintf(g_cur, "%s %d %d\n", name, 153, g_my);
+            g_mx = 153;
+        }
+        up(&y, 153, g_my);
+        hold(&y, 2, "order_%03d", &f);
+    }
+    glide(&y, 25, 32, 4, "order_%03d", &f);
+    click(&y, 25, 32, 0);
+    hold(&y, 15, "order_%03d", &f);
+    /* Legato: тот же шаг с перебором */
+    f = 0;
+    g_mx = 200; g_my = 120;
+    hold(&y, 12, "legato_%03d", &f);
+    glide(&y, 43, 33, 4, "legato_%03d", &f);
+    click(&y, 43, 33, 0);
+    hold(&y, 2, "legato_%03d", &f);
+    glide(&y, 200, 120, 3, "legato_%03d", &f);
+    hold(&y, 15, "legato_%03d", &f);
+    click(&y, 43, 33, 0);
+    /* статика: вкладки, 12 струн, Thru — после короткого боя слота 2, имена держимого аккорда */
+    click(&y, 164 + 18 + 8, 12, 0);
+    for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
+    for (int i = 0; i < 8; ++i) tick(&y);
+    g_mx = 470; g_my = 230;
+    shot(&y, "stroke", 0);
+    click(&y, k_tab_x[0], 160, 0);
+    push_param(STRUM_P_CHORD_MODE, 1);
+    tick(&y);
+    shot(&y, "chord", 0);
+    click(&y, k_tab_x[2], 160, 0);
+    tick(&y);
+    shot(&y, "feel", 0);
+    click(&y, k_tab_x[1], 160, 0);
+    push_param(STRUM_P_CHORD_MODE, 0);
+    click(&y, 13, 33, 0);
+    g_mx = 13; g_my = 33;
+    tick(&y);
+    shot(&y, "twelve", 0);
+    click(&y, 13, 33, 0);
+    click(&y, 30, 12, 0);
+    g_mx = 30; g_my = 12;
+    tick(&y);
+    shot(&y, "thru", 0);
+    click(&y, 30, 12, 0);
+    for (int i = 0; i < 6; ++i) push_note(false, 0, G6[i]);
+    tick(&y);
+    fclose(g_cur);
+    close_inst(&y);
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 2 && !strcmp(argv[1], "--readme")) {
+        const char *tp = argc > 3 ? argv[3] : "build\\tests\\STRUM_test.clap";
+        g_dir = argv[2];
+        HMODULE m = LoadLibraryA(tp);
+        if (!m) { printf("нет %s\n", tp); return 2; }
+        const clap_plugin_entry_t *e = (const void *)GetProcAddress(m, "clap_entry");
+        e->init(tp);
+        g_f = e->get_factory(CLAP_PLUGIN_FACTORY_ID);
+        g_d = g_f->get_plugin_descriptor(g_f, 0);
+        readme_shots();
+        e->deinit();
+        return 0;
+    }
     const char *path = argc > 1 ? argv[1] : "build\\tests\\STRUM_test.clap";
     g_dir = argc > 2 ? argv[2] : NULL;
     const char *rel = argc > 3 ? argv[3] : "build\\out\\STRUM.clap";
