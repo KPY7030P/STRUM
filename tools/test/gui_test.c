@@ -1907,9 +1907,11 @@ static void readme_shots(void)
     rclick(&y, cx(cell_box(0, 6)), cy(cell_box(0, 6)));   /* TIME шага 1 = 90 %: перебор на весь шаг */
     keys(&y, "90"); key_code(&y, 2);
     tick(&y);
+    for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);   /* перебор, Legato и слоты — во время боя */
+    g_dt = RM_FRAME / 2;                            /* замедление в 2 раза */
     f = 0;
     g_mx = 200; g_my = 120;
-    hold(&y, 4, "order_%03d", &f);
+    hold(&y, 12, "order_%03d", &f);
     glide(&y, 25, 32, 4, "order_%03d", &f);
     click(&y, 25, 32, 0);
     hold(&y, 6, "order_%03d", &f);
@@ -1933,16 +1935,16 @@ static void readme_shots(void)
     }
     glide(&y, 25, 32, 4, "order_%03d", &f);
     click(&y, 25, 32, 0);
-    hold(&y, 15, "order_%03d", &f);
+    hold(&y, 30, "order_%03d", &f);
     /* Legato: тот же шаг с перебором */
     f = 0;
     g_mx = 200; g_my = 120;
-    hold(&y, 12, "legato_%03d", &f);
+    hold(&y, 24, "legato_%03d", &f);
     glide(&y, 43, 33, 4, "legato_%03d", &f);
     click(&y, 43, 33, 0);
     hold(&y, 2, "legato_%03d", &f);
     glide(&y, 200, 120, 3, "legato_%03d", &f);
-    hold(&y, 15, "legato_%03d", &f);
+    hold(&y, 36, "legato_%03d", &f);
     click(&y, 43, 33, 0);
     /* смена слота на ходу: 1 … 8, после перебора (слот 1 играет перебор); TIME 70 % у ударов всех слотов */
     for (int sl = 0; sl < 8; ++sl) {
@@ -1958,8 +1960,6 @@ static void readme_shots(void)
     }
     g_mx = 400; g_my = 60;
     click(&y, 164 + 18 * 7 + 8, 12, 0);
-    for (int i = 0; i < 6; ++i) push_note(true, 0, G6[i]);
-    g_dt = RM_FRAME / 2;                            /* замедление в 2 раза */
     f = 0;
     for (int s = 0; s < 8; ++s) {
         glide(&y, 164 + 18 * s + 8, 12, 4, "slots_%03d", &f);
